@@ -1,5 +1,5 @@
 import test from 'node:test'; import assert from 'node:assert/strict'; import fs from 'node:fs'; import os from 'node:os'; import path from 'node:path'; import { spawnSync } from 'node:child_process'; import { fileURLToPath } from 'node:url';
-import { review, diff } from '../src/contract.js'; import { findAntt } from '../src/prover.js'; import { handle } from '../src/mcp.js';
+import { review, diff } from '../src/contract.js'; import { findAntt, prove } from '../src/prover.js'; import { handle } from '../src/mcp.js';
 const antt = findAntt(); const real = { skip: antt.why ? 'antt is not here. Set ANTT to run these' : false }; const crate = (s, x) => ({ 'src/lib.rt': s, ...(x ? { 'specs/Lib.antt': x } : {}) }); const look = (s, o) => review(crate(s), 'src/lib.rt', o)[0]; const edit = (a, b, xa, xb, o) => diff(crate(a, xa), crate(b, xb ?? xa), 'src/lib.rt', o).functions[0]; const kinds = r => r.findings.map(x => x.kind).sort().join();
 const MAX = 'fn f(a: u8, b: u8) -> u8 ensures { result ≡ max a b } { if a < b { b } else { a } }';
 
@@ -7,6 +7,15 @@ test('a loose contract comes with a second answer that it accepts', () => {
   const r = look('fn f(a: u8, most: u8) -> u8 ensures { result ≤ most } { if a < most { a } else { most } }'); assert.equal(r.status, 'loose'); assert.ok(r.sure); assert.notEqual(r.own, r.other); assert.equal(look(MAX).status, 'tight'); assert.equal(look('fn f(a: u8) -> u8 { a }').status, 'none');
   const s = look('fn f(xs: &mut [u8], i: usize) requires { i < length xs.old } ensures { get_or xs.new i 0 ≡ 0 } { xs[i] = 0; }'); assert.equal(s.status, 'loose'); assert.match(s.other, /xs = /); assert.equal(look('fn f(a: u8) -> u8 requires { a < 3 × 5 < a } ensures { result ≡ 9 } { 1 }').status, 'empty');
 });
+test('a clause that can\'t be evaluated is never taken as a refusal', () => {
+  const s = 'fn f(a: u8) -> u8 ensures { result ≤ 9 } ensures { nowhere result ≡ a } { 0 }'; const r = look(s); assert.equal(r.status, 'unknown'); assert.match(r.why, /can't evaluate/); assert.equal(edit(MAX, MAX.replace('{ result ≡ max a b }', '{ result ≡ max a b } ensures { nowhere result ≡ a }')).status, 'unknown');
+});
+const ROWS = '(j : ℕ) → j < length result → get_or result j 0 < length keys.now × get_or keys.now (get_or result j 0) 0 ≡ key'; const LOOKUP = (more, body) => `pub fn lookup(keys: &[u32], key: u32) -> Vec<usize> ensures { ${ROWS} } ${more} { ${body} }`; const REAL = 'let mut rows = Vec::new(); let mut i = 0; while i < keys.len() { if keys[i] == key { rows.push(i); } i += 1; } rows';
+test('an index that may return nothing: the smallest one where that goes wrong', () => {
+  const r = look(LOOKUP('', REAL)); assert.deepEqual([r.status, r.call, r.own, r.other], ['loose', 'lookup(&[0], 0)', 'vec![0]', 'vec![]']); const all = 'ensures { (i : ℕ) → i < length keys.now → get_or keys.now i 0 ≡ key → (j : ℕ) × (j < length result × get_or result j 0 ≡ i) }'; assert.equal(look(LOOKUP(all, REAL)).other, 'vec![0, 0]');
+});
+test('antt proves the lookup that does nothing', real, () => assert.equal(prove(crate(LOOKUP('', 'Vec::new()')), 'src/lib.rt', antt).functions[0].status, 'proved'));
+test('a reference and its value are the same answer', () => assert.notEqual(look('fn f(b: &[u8]) -> (u8, u8) requires { length b.now ≡ 2 } ensures { b.now ≡ [ result.0, result.1 ] } { match *b { [x, y] => (x, y), _ => (0, 0) } }').status, 'loose'));
 test('a clause that closes the gap is suggested', () => assert.equal(look('fn f(p: u32, off: u32) -> u32 ensures { result ≤ p } { p.saturating_sub(off) }').fix, 'result ≡ p - off'));
 test('an edit is judged by meaning', () => {
   assert.equal(kinds(edit(MAX, MAX.replace('{ result ≡ max a b }', '{ a ≤ result × b ≤ result }'))), 'promises-less'); assert.equal(edit(MAX, MAX.replace('max a b', 'max b a')).status, 'same'); assert.equal(kinds(edit('fn f(a: u8) -> u8 { a }', 'fn f(a: u8) -> u8 requires { a < 9 } { a }')), 'asks-more'); assert.equal(kinds(edit('fn f(a: u8) -> u8 requires { a < 9 } { a }', 'fn f(a: u8) -> u8 { a }')), 'asks-less');

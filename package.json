@@ -1,6 +1,6 @@
 {
   "name": "rattle-charmer",
-  "version": "0.4.0",
+  "version": "0.4.1",
   "description": "Shows what a Rattle contract really allows and whether an edit weakened it, finds counterexamples, works out loop invariants, and writes proofs that AnTT checks. CLI, MCP server, browser page and Claude skill.",
   "type": "module",
   "bin": { "charmer": "bin/charmer.js" },

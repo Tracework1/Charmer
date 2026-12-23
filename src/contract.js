@@ -6,8 +6,8 @@ const list = (p, only) => p.targets.filter(f => !(f.name === 'main' && !f.clause
 export function review(files, main, o = {}) {
   const p = load(files, main), out = [], ask = [], kind = new Map(); for (const f of list(p, o.only)) {
     const r = { ...look(p, f, o), line: where(p, f, f).line, proved: false }; if (r.status === 'loose' && f.body && r.ran && o.ideas !== false) { try { for (const text of strength(p, f, { ms: 900 }).ideas ?? []) { const g = { ...f, clauses: [...f.clauses, { k: 'ensures', label: '', text, s: f.s }] }; const again = look(p, g, { ...o, ms: 600 }); if (again.status === 'tight') { r.fix = text; r.fixed = g; break; } } } catch (e) { if (e.name === 'RangeError') throw e; } }
-    out.push(r); if (r.status === 'tight' || r.status === 'empty') { ask.push(f); kind.set(f, r.status === 'empty' ? 'empty' : 'pin'); } }
-  if (o.antt && ask.length) { const v = prover(w => project(p, ask, { ...w, ask: f => ({ about: kind.get(f) }) }), o.antt, o); for (const f of ask) { const r = out.find(x => x.name === nameOf(f)); const left = v.project.left.find(x => x.fn === r.name); if (left) { r.cant = left.why; continue; } const g = v.project.goals.filter(x => x.fn === r.name); r.proved = g.every(x => v.ok(x.name)); r.open = g.filter(x => !v.ok(x.name)).map(x => x.text); } }
+    out.push(r); if (r.status === 'tight' || r.status === 'empty' || r.blind) { ask.push(f); kind.set(f, r.status === 'empty' ? 'empty' : 'pin'); } }
+  if (o.antt && ask.length) { const v = prover(w => project(p, ask, { ...w, ask: f => ({ about: kind.get(f) }) }), o.antt, o); for (const f of ask) { const r = out.find(x => x.name === nameOf(f)); const left = v.project.left.find(x => x.fn === r.name); if (left) { r.cant = left.why; continue; } const g = v.project.goals.filter(x => x.fn === r.name); r.proved = g.every(x => v.ok(x.name)); r.open = g.filter(x => !v.ok(x.name)).map(x => x.text); if (r.blind && r.proved) r.status = 'tight'; } }
   for (const r of out) { delete r.input; delete r.fixed; } return out;
 }
 /** The functions whose contract an edit changed. before and after map paths to text, for one crate each. */

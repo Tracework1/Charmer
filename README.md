@@ -24,6 +24,8 @@ Charmer has its own engine for Rattle code and contracts, so you don't need the 
 
 Unofficial. Not made or endorsed by Anthropic.
 
+[`examples/index`](examples/index) is a database lookup that promises every row it returns matches the key. Charmer finds the smallest index where that isn't enough, `lookup(&[0], 0)`, and AnTT will prove a version that always returns nothing.
+
 ## Catch an edit that weakens a contract
 
 An agent that can't prove a contract may change it. Charmer compares the two versions by what they mean:
@@ -147,13 +149,15 @@ Run it yourself with `npm run regress -- PATH_TO_RATTLE --loops`. It takes about
 
 | | |
 |---|---|
-| Contracts that the search could judge | 570 |
-| Proved to accept one answer | 180 |
-| Found loose, with an example | 102 |
+| Contracts that the search could judge | 390 |
+| Proved to accept one answer | 178 |
+| Found loose, with an example | 104 |
 | Edits compared | 3,052 |
-| Of those, found weaker with an example | 452 |
+| Of those, found weaker with an example | 456 |
 | Proved safe | 337 |
 | Search and proof disagree | **0** |
+
+The first release said that it could judge 570. It counted 180 contracts where a clause couldn't be evaluated, and those now come out as unknown.
 
 Most of the loose ones are tests that only mean to check one thing, so loose isn't a bug in them.
 

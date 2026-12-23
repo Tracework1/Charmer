@@ -1,0 +1,14 @@
+#![targets("x86_64-linux")]
+
+/// Row numbers whose key matches.
+pub fn lookup(keys: &[u32], key: u32) -> Vec<usize>
+    ensures { (j : ℕ) → j < length result → get_or result j 0 < length keys.now × get_or keys.now (get_or result j 0) 0 ≡ key }
+{
+    let mut rows = Vec::new();
+    let mut i = 0;
+    while i < keys.len() {
+        if keys[i] == key { rows.push(i); }
+        i += 1;
+    }
+    rows
+}

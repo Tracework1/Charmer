@@ -25,7 +25,7 @@ export const TOOLS = {
 export function handle(msg) {
   const { id, method, params } = msg; if (id === undefined) return null;
   const ok = result => ({ jsonrpc: '2.0', id, result });
-  if (method === 'initialize') return ok({ protocolVersion: params?.protocolVersion ?? '2025-06-18', capabilities: { tools: {} }, serverInfo: { name: 'charmer', version: '0.4.0' } });
+  if (method === 'initialize') return ok({ protocolVersion: params?.protocolVersion ?? '2025-06-18', capabilities: { tools: {} }, serverInfo: { name: 'charmer', version: '0.4.1' } });
   if (method === 'ping') return ok({});
   if (method === 'tools/list') return ok({ tools: Object.entries(TOOLS).map(([name, { run, ...t }]) => ({ name, ...t })) });
   if (method === 'tools/call') {
