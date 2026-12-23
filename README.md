@@ -20,7 +20,7 @@ LOOSE   fee  line 35
 
 You don't need to read AnTT to answer "is 1 also fine?".
 
-Charmer has its own engine for Rattle code and contracts, so you don't need the compiler, which takes hours and 32 GB of memory to build. It needs only Node 18 or later, has no dependencies, works on Windows, Mac and Linux, and runs in a browser. For the proofs it uses AnTT, Anthropic's own proof checker, which builds in about 20 minutes.
+Charmer has its own engine for Rattle code and contracts, so you don't need the compiler, which takes hours and 32 GB of memory to build. It needs only Node 18 or later, has no dependencies, runs in a browser, and is tested on Windows and Linux. It should work on a Mac too, but that is not tested yet. For the proofs it uses AnTT, Anthropic's own proof checker, which builds in about 20 minutes.
 
 Unofficial. Not made or endorsed by Anthropic.
 
