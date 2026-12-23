@@ -1,0 +1,14 @@
+# Run by hand from the Actions tab. GitHub is often short of Mac machines, and a job that never starts would mark a good commit as failed.
+name: test on mac
+on: workflow_dispatch
+permissions:
+  contents: read
+jobs:
+  test:
+    runs-on: macos-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - run: npm test
