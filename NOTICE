@@ -1,0 +1,9 @@
+Charmer
+Unofficial. Not made or endorsed by Anthropic.
+
+This product includes material from anthropics/rattle, Copyright 2026 Anthropic PBC, under the Apache License 2.0:
+- data/guide.json is made from skills/rattle/references/errors.md at commit 3237c14 by scripts/import-guide.js.
+- test/fixtures/*.rt and *.stderr are copied from rattle/tests, unchanged.
+- src/scaffold.js follows the `max` example in rattle/docs/GUIDE.md.
+- web/examples.js: `small` and `find`, and the spec `below`, come from skills/rattle/SKILL.md.
+- src/engine/think.js lists names that skills/rattle/SKILL.md and rattle/logic/generated/src/Prelude.antt put in scope.

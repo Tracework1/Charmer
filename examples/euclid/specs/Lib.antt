@@ -1,0 +1,10 @@
+from Prim.Native.Nat use ℕ, zero, suc, ◌%◌
+
+-- Euclid's algorithm. AnTT wants to see that it ends, so `steps` counts down.
+abbrev pub steps : ℕ → ℕ → ℕ → ℕ
+steps zero b a = a
+steps (suc k) zero a = a
+steps (suc k) (suc b) a = steps k (a % suc b) (suc b)
+
+abbrev pub gcd : ℕ → ℕ → ℕ
+gcd b a = steps b b a

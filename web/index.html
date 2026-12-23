@@ -1,0 +1,100 @@
+<!DOCTYPE html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Charmer for Rattle</title>
+<meta name="claude:search" content="A playground for Rattle, the verified Rust-like language. Paste code and it runs in the browser, finds inputs that break a contract, scores how much each contract pins down, and writes loop invariants to copy. Steel grey panels with a code editor beside a list of results. Also a linter, fuzzer and debugger for Rattle.">
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Inter+Tight:wght@600&family=Inter:wght@400;500;600&family=JetBrains+Mono:wght@400;600&display=swap">
+<style>
+:root{color-scheme:light dark;--bg:light-dark(#d5dbe0,#16191c);--panel:light-dark(#fff,#1f2428);--ink:light-dark(#0c0e10,#f1f4f6);--soft:light-dark(#4a535b,#a9b4bd);--line:light-dark(#b3bcc4,#39424a);--red:light-dark(#d01c10,#ff6a5c);--mark:light-dark(#ffe3df,#4a1f1b);--key:light-dark(#0c0e10,#f1f4f6);--on:light-dark(#fff,#0c0e10)}
+:root[data-theme=light]{color-scheme:light}:root[data-theme=dark]{color-scheme:dark}
+*{box-sizing:border-box;min-width:0}
+body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.5 Inter,system-ui,sans-serif;overflow-x:clip}
+h1,h2,h3{font-family:"Inter Tight",Inter,sans-serif;font-weight:600;line-height:1.1;margin:0}
+code,pre,textarea,.mono{font-family:"JetBrains Mono","DejaVu Sans Mono",ui-monospace,monospace;font-variant-ligatures:none}
+button{font:500 15px Inter,sans-serif;min-height:44px;padding:0 16px;border:1px solid var(--key);background:transparent;color:var(--ink);cursor:pointer}
+button[aria-pressed=true],button.main{background:var(--key);color:var(--on)}
+:focus-visible{outline:3px solid var(--red);outline-offset:2px}
+a{color:inherit}pre{margin:0;overflow-x:auto}
+@media (prefers-reduced-motion:reduce){*{animation:none!important;transition:none!important}}
+</style></head><body>
+<style>
+header{display:flex;flex-wrap:wrap;gap:8px 28px;align-items:end;padding:20px max(2.2vw,16px) 16px}
+header h1{font-size:36px}header p{margin:0;max-width:62ch;color:var(--soft)}
+</style>
+<header><h1>Charmer</h1><p>Paste Rattle code. Charmer shows which inputs break it, and which wrong answers its contracts would still accept. Nothing leaves your browser.</p></header>
+<style>
+main{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr);gap:16px;padding:0 max(2.2vw,16px) 40px;align-items:start}
+.pane{background:var(--panel)}
+.bar{display:flex;flex-wrap:wrap;gap:8px;padding:12px;border-bottom:1px solid var(--line)}
+.bar select{font:500 16px Inter,sans-serif;min-height:44px;padding:0 10px;background:var(--panel);color:var(--ink);border:1px solid var(--key);flex:1 1 150px}
+.ed{display:grid;grid-template-columns:auto minmax(0,1fr);height:min(74vh,820px);overflow:auto;position:relative}
+.ed pre{padding:14px 10px 40px 14px;text-align:right;color:var(--soft);user-select:none;overflow:visible;font-size:14px;line-height:22px}
+.ed pre b{color:var(--on);background:var(--red);display:inline-block;min-width:100%;padding:0 4px;margin:0 -4px;font-weight:600}
+.ed textarea{border:0;padding:14px 14px 40px 6px;resize:none;background:transparent;color:var(--ink);font-size:16px;line-height:22px;white-space:pre;overflow:hidden;outline-offset:-3px;tab-size:4}
+@media(min-width:900px){.ed textarea{font-size:14px}}
+@media(min-width:861px){main>section:first-child{position:sticky;top:12px}}
+@media(max-width:860px){main{grid-template-columns:minmax(0,1fr)}.ed{height:46vh}}
+</style>
+<main>
+<section class="pane" aria-label="Your code">
+<div class="bar"><button id="t-src" aria-pressed="true">Code</button><button id="t-specs" aria-pressed="false">Specs</button><select id="pick" aria-label="Example"></select><button id="run" class="main">Check</button></div>
+<div class="ed"><pre id="nums" aria-hidden="true"></pre><textarea id="code" spellcheck="false" autocapitalize="off" autocomplete="off" wrap="off" aria-label="Rattle source"></textarea></div>
+</section>
+<style>
+#top{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));border-bottom:1px solid var(--line)}
+#top div{padding:14px 16px}#top div+div{border-left:1px solid var(--line)}
+#top b{display:block;font:600 44px/1 "Inter Tight",Inter,sans-serif}#top .hot{background:var(--red);color:var(--on)}
+#out>article{border-bottom:1px solid var(--line);padding:16px}
+article h2{font-size:20px;display:flex;flex-wrap:wrap;gap:4px 12px;align-items:baseline}article h2 span{font:500 15px Inter,sans-serif;color:var(--soft)}article.bad h2 span{color:var(--red);font-weight:600}
+article p{margin:8px 0 0}article h3{font-size:16px;margin-top:18px}
+.call{display:block;margin-top:10px;padding:10px 12px;background:var(--mark);font-size:14px;overflow-x:auto;white-space:pre}
+.inv{background:var(--bg)}.go{text-align:left;min-height:0;padding:0;border:0;text-decoration:underline;text-underline-offset:3px;font:inherit}
+.steps{list-style:none;margin:10px 0 0;padding:0;font-size:14px}.steps li{display:grid;grid-template-columns:4.6em minmax(0,1fr);border-top:1px solid var(--line);padding:5px 0}.steps li:last-child{color:var(--red);font-weight:600}.steps code{overflow-wrap:anywhere}
+.score{display:flex;height:14px;margin-top:8px;gap:2px}.score i{flex:1;background:var(--key)}.score i.no{background:var(--red)}
+.block{margin-top:10px;border:1px solid var(--line)}.block pre{padding:12px;font-size:14px;line-height:1.55}.block button{border-width:0 0 1px;border-color:var(--line);width:100%;text-align:left}
+#say{padding:14px 16px;color:var(--soft);font-size:15px}.busy{opacity:.45}
+</style>
+<section class="pane" aria-label="What Charmer found" aria-live="polite"><div id="top"></div><div id="out"></div><div id="say">Holding up is evidence, not a proof. Only the Rattle compiler can say that something is proved. Charmer is unofficial and isn't made by Anthropic.</div></section>
+</main>
+<script type="module">
+import list from './examples.js';
+const $ = i => document.getElementById(i), code = $('code'); let text = { src: '', specs: '' }, tab = 'src', n = 0, last = null, marks = new Set(), timer;
+const el = (t, c, ...k) => { const e = document.createElement(t); if (c) e.className = c; e.append(...k.filter(x => x !== null && x !== undefined)); return e; };
+const keep = () => { try { localStorage.setItem('charmer', JSON.stringify(text)); } catch {} };
+const WHY = { overflow: "The number doesn't fit.", nonzero: 'It divides by zero.', cast: "The number doesn't fit the new type.", in_bounds: 'The index is out of range.', requires: 'It breaks what the function it calls asks for.', invariant_of: "It breaks the type's own promise.", prove: 'The prove! is false.', not_nan: 'The result is NaN.', allowed: 'It panics, and it promised not to.', returns: 'The result breaks its contract.' };
+function size() { const k = code.value.split('\n').length; $('nums').replaceChildren(...Array.from({ length: k }, (_, i) => [tab === 'src' && marks.has(i + 1) ? el('b', '', String(i + 1)) : String(i + 1), '\n']).flat()); code.style.height = k * 22 + 60 + 'px'; code.style.width = Math.max(...code.value.split('\n').map(l => l.length)) * 9.7 + 40 + 'px'; code.style.minWidth = '100%'; }
+function show(t) { tab = t; for (const k of ['src', 'specs']) $('t-' + k).setAttribute('aria-pressed', k === t); code.value = text[t]; size(); }
+function jump(line) { show('src'); const ls = code.value.split('\n'); const a = ls.slice(0, line - 1).join('\n').length + (line > 1 ? 1 : 0); code.focus({ preventScroll: true }); code.setSelectionRange(a, a + ls[line - 1].length); code.parentElement.scrollTo({ top: Math.max(0, line * 22 - 160), left: 0 }); if (innerWidth < 861) code.parentElement.scrollIntoView(); }
+const at = line => { const b = el('button', 'go', `line ${line}`); b.onclick = () => jump(line); return b; };
+function copy(b, t) { navigator.clipboard.writeText(t).then(() => { b.textContent = 'Copied'; }, () => { b.textContent = 'Select the text and copy it'; }); setTimeout(() => { b.textContent = 'Copy for proofs/Invariants.antt'; }, 1800); }
+function one(f) {
+  const say = { broken: 'broken', clean: `held up in ${f.runs} runs`, unknown: 'not checked' }[f.status]; const a = el('article', f.status === 'broken' ? 'bad' : '', el('h2', '', f.name, el('span', '', say)));
+  if (f.status === 'unknown') a.append(el('p', '', `Charmer can't run this one: ${f.why}.`));
+  for (const x of f.found) {
+    a.append(el('code', 'call', x.call + (x.kind === 'ensures' && x.result && x.result !== '()' ? `\n  gives ${x.result}` : '') + (x.after && x.kind === 'ensures' ? `\n  leaves ${x.after.join(', ')}` : '')), el('p', '', WHY[x.goal] ?? x.goal, ' ', x.kind === 'ensures' ? 'It promises: ' : '', el('span', '', x.says), ' (', at(x.line), ')'));
+    if (x.requires && f.at !== null) { const b = el('button', '', `Add requires { ${x.requires} }`); b.style.marginTop = '10px'; b.onclick = () => { const s = text.src; let p = f.at; while (p > 0 && /[ \t]/.test(s[p - 1])) p--; const own = s[p - 1] === '\n'; text.src = s.slice(0, own ? p : f.at).trimEnd() + `\n    requires { ${x.requires} }\n` + s.slice(f.at); show('src'); keep(); check(); }; a.append(b); }
+    const st = (x.trace ?? []).filter(s => s.changed.length).slice(0, 14); if (st.length) a.append(el('h3', '', 'How it got there'), el('ol', 'steps', ...st.map(s => el('li', '', at(s.line), el('code', '', s.changed.map(([k, v]) => `${k} = ${v}`).join(', '))))));
+  }
+  if (f.status === 'clean' && !f.promises && last.dialect === 'Rattle') a.append(el('p', '', 'It has no ensures, so all this shows is that it is safe.')); if (f.blind.length) a.append(el('p', '', `Part of its contract couldn't be evaluated: ${f.blind[0]}.`));
+  const w = f.allows; if (w) a.append(el('h3', '', w.call ? 'This contract allows more than one answer' : 'This contract seems to allow only one answer'), w.call ? el('code', 'call inv', `${w.call}\n  gives ${w.own}\n  the contract would also accept ${w.other}`) : el('p', '', `Charmer tried ${w.tried} other answers, and the contract refused them all.`));
+  const c = f.contract; if (c && c.score !== null && c.score !== undefined) { const all = c.caught + c.missed.length; a.append(el('h3', '', c.missed.length ? `The contract lets ${c.missed.length} of ${all} wrong version${all === 1 ? '' : 's'} through` : `The contract caught ${all === 1 ? 'the one wrong version' : `all ${all} wrong versions`} that Charmer tried`), el('div', 'score', ...Array.from({ length: all }, (_, i) => el('i', i < c.caught ? '' : 'no')))); for (const m of c.missed.slice(0, 3)) a.append(el('p', '', /^the body/.test(m.says) ? 'If ' : at(m.line), /^the body/.test(m.says) ? `${m.says}, ` : `, ${m.says}: `, el('code', '', m.call), ' would give ', el('code', '', m.now), ' and not ', el('code', '', m.was), '.')); if (c.ideas.length) a.append(el('p', '', 'This held in every run and would say more: ', el('code', '', `ensures { ${c.ideas[0]} }`))); }
+  for (const l of f.loops ?? []) if (!l.why) a.append(el('h3', '', 'The loop at ', at(l.line), l.enough ? '' : ' needs more'), l.enough && l.invariant.length ? el('code', 'call inv', l.invariant.join(' ×\n')) : '', el('p', '', l.enough ? (l.invariant.length ? 'This is enough, and each turn keeps it' : 'It needs no invariant') + ` (tested from ${l.states} states).` : `Charmer didn't find an invariant that is enough.${l.stuck ? ` What is missing: ${l.stuck.says}.` : ''}`));
+  return a;
+}
+function file(t) { const b = el('button', '', 'Copy for proofs/Invariants.antt'); b.onclick = () => copy(b, t); return el('article', '', el('h2', '', 'Your invariants', el('span', '', 'ready to paste')), el('div', 'block', b, el('pre', '', t))); }
+function draw(r, bad) {
+  $('out').classList.remove('busy'); if (bad) { $('top').replaceChildren(); $('out').replaceChildren(el('article', 'bad', el('h2', '', 'Charmer stopped'), el('p', '', bad))); return; }
+  last = r; const c = s => r.functions.filter(f => f.status === s).length, no = c('unknown') + r.skipped.length; $('top').replaceChildren(...[['broken', c('broken')], ['held up', c('clean')], ['not checked', no]].map(([w, k], i) => el('div', !i && k ? 'hot' : '', el('b', '', String(k)), w)));
+  marks = new Set(r.functions.flatMap(f => f.found.map(x => x.line))); const order = { broken: 0, clean: 1, unknown: 2 }; $('out').replaceChildren(...[...r.functions].sort((a, b) => order[a.status] - order[b.status]).map(one), ...(r.invariants ? [file(r.invariants)] : []), ...r.skipped.map(s => el('article', '', el('h2', '', s.name, el('span', '', 'not checked')), el('p', '', `Charmer can't read this one yet: ${s.why} (`, at(s.line), ').')))); if (!r.functions.length && !r.skipped.length) $('out').replaceChildren(el('article', '', el('p', '', 'There are no functions here yet.'))); size();
+}
+let w, here; const boot = () => { try { w = new Worker(new URL('./worker.js', import.meta.url), { type: 'module' }); w.onmessage = e => { if (e.data.id === n) { clearTimeout(timer); draw(e.data.ok, e.data.bad); } }; w.onerror = () => { w = null; here ??= import('./engine/index.js'); check(); }; } catch { w = null; } };
+async function check() {
+  const id = ++n; $('out').classList.add('busy'); const files = { 'src/lib.rt': text.src }; if (text.specs.trim()) files['specs/Lib.antt'] = text.specs; clearTimeout(timer);
+  if (w) { timer = setTimeout(() => { w.terminate(); boot(); draw(null, 'This took more than 40 seconds, so it was stopped. Try fewer functions at a time.'); }, 40000); w.postMessage({ id, files, crate: 'CRATE' }); return; }
+  here ??= import('./engine/index.js'); const m = await here; setTimeout(() => { if (id !== n) return; try { draw(m.audit(files, 'src/lib.rt', { crate: 'CRATE' })); } catch (e) { draw(null, e.message); } }, 20);
+}
+let idle; code.addEventListener('input', () => { text[tab] = code.value; marks.clear(); size(); keep(); clearTimeout(idle); idle = setTimeout(check, 900); });
+code.addEventListener('keydown', e => { if (e.key === 'Enter' && (e.ctrlKey || e.metaKey)) { e.preventDefault(); check(); } });
+$('t-src').onclick = () => show('src'); $('t-specs').onclick = () => show('specs'); $('run').onclick = check;
+$('pick').replaceChildren(...list.map((x, i) => { const o = el('option', '', x.name); o.value = i; return o; })); const pick = i => { text = { src: list[i].src, specs: list[i].specs ?? '' }; marks.clear(); show('src'); keep(); check(); }; $('pick').onchange = e => pick(+e.target.value);
+let old = null; try { old = JSON.parse(localStorage.getItem('charmer')); } catch {} boot(); if (old?.src) { text = { src: old.src, specs: old.specs ?? '' }; const i = list.findIndex(x => x.src === old.src); if (i >= 0) $('pick').value = i; else { const o = el('option', '', 'Your code'); o.value = ''; o.disabled = true; o.selected = true; $('pick').prepend(o); } show('src'); check(); } else pick(0);
+</script></body></html>

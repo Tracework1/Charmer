@@ -1,0 +1,6 @@
+// Finds every crate in a copy of anthropics/rattle, with its sources.
+import fs from 'node:fs'; import path from 'node:path';
+const roots = ['compiler/proving/proof-terms/tests/examples', 'tests/programs', 'tests/prover', 'tests/dialect', 'tests/language', 'tests/library', 'tests/first_programs', 'examples'];
+export function crates(root) { const base = path.join(path.resolve(root), 'rattle'); const all = new Map(); const walk = d => { for (const e of fs.readdirSync(d, { withFileTypes: true })) { const f = path.join(d, e.name); if (e.isDirectory()) walk(f); else if (e.isFile() && /\.(rt|antt)$/.test(e.name)) { const m = /^(.*?)\/(src|specs|proofs)\/(.*)$/.exec(f.split(path.sep).join('/')); if (!m) continue; const c = all.get(m[1]) ?? all.set(m[1], {}).get(m[1]); c[`${m[2]}/${m[3]}`] = fs.readFileSync(f, 'utf8'); } } }; for (const r of roots) walk(path.join(base, r)); return { base, all }; }
+/** Whether the crate's build file asks for proofs. */
+export function proved(d, base) { for (let x = d; x.length >= base.length; x = path.dirname(x)) { const b = path.join(x, 'BUILD.bazel'); if (!fs.existsSync(b)) continue; const t = fs.readFileSync(b, 'utf8'); const own = x === d ? t : t.split(/\n(?=\w+\()/).find(y => y.includes(`"${path.basename(d)}"`)); return !!own && !/proved = False|unproved|errors|checked = False/.test(own); } return false; }

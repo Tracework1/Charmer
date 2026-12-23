@@ -1,0 +1,14 @@
+#![targets("x86_64-linux")]
+
+/// The largest number that divides both.
+#[total]
+pub fn gcd(mut a: u64, mut b: u64) -> u64
+    ensures { result ≡ specs.gcd b a }
+{
+    while b != 0 {
+        let rest = a % b;
+        a = b;
+        b = rest;
+    }
+    a
+}

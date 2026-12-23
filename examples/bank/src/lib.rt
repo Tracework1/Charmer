@@ -1,0 +1,54 @@
+//! Something to try Charmer on: `charmer audit examples/bank/src/lib.rt`
+//! Three of these functions are wrong, or promise too little. See if you can spot them first.
+
+#![targets("x86_64-linux")]
+
+/// An account that can never go over its limit.
+#[derive(Drop)]
+pub struct Account {
+    balance: u32,
+    limit: u32,
+    ghost within: { balance ≤ limit },
+}
+
+impl Account {
+    #[total]
+    pub fn deposit(&mut self, amount: u32) -> bool {
+        if amount < self.limit - self.balance + 2 {
+            self.balance += amount;
+            return true;
+        }
+        false
+    }
+}
+
+/// The average of two readings.
+#[total]
+pub fn average(a: u32, b: u32) -> u32
+    ensures { result ≡ (a + b) / 2 }
+{
+    (a + b) / 2
+}
+
+/// A fee of one part in a hundred, but never more than `most`.
+#[total]
+pub fn fee(amount: u32, most: u32) -> u32
+    ensures { result ≤ most }
+{
+    let part = amount / 100;
+    if part < most { part } else { most }
+}
+
+#[total]
+pub fn total(entries: &[u32]) -> u64
+    requires { length entries.now < 2 ^ 32 }
+    ensures { result ≡ specs.sum entries.now }
+{
+    let mut sum: u64 = 0;
+    let mut i = 0;
+    while i < entries.len() {
+        sum += entries[i] as u64;
+        i += 1;
+    }
+    sum
+}

@@ -1,0 +1,13 @@
+error: `average` has goals that its tactic doesn't prove
+  args : { a : ℕ; b : ℕ; };
+goal overflow_add-sum, line 4 : args.a + args.b < (2 ^ 8)
+goal returns : (i : ℕ) → result ≡ specs.mean args.a args.b
+| inl way
+if a goal is false, fix the code, its contract or an invariant
+otherwise answer each goal in proofs/, like this:
+ --> src/lib.rt:3:8
+  |
+3 | pub fn average(a: u8, b: u8) -> u8
+  |        ^^^^^^^
+
+found 1 error

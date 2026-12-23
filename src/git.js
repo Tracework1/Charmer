@@ -1,0 +1,14 @@
+// Reads crates out of git, to compare the working tree with another commit.
+import fs from 'node:fs'; import path from 'node:path'; import { spawnSync } from 'node:child_process';
+const git = (dir, ...a) => { const r = spawnSync('git', ['-c', 'core.quotePath=false', ...a], { cwd: dir, encoding: 'utf8', maxBuffer: 1 << 28 }); if (r.error) throw new Error('git isn\'t installed'); if (r.status) throw new Error(`git ${a[0]}: ${r.stderr.trim().split('\n')[0]}`); return r.stdout; };
+/** Every Rattle file whose contracts may differ from a commit: [{ file, before, after, main }]. before is null for a new crate. */
+export function changes(base, dir = '.') {
+  if (/^-/.test(base)) throw new Error(`${base} isn't a commit`); const top = git(dir, 'rev-parse', '--show-toplevel').trim(); const at = git(top, 'merge-base', base, 'HEAD').trim(); const names = (git(top, 'diff', '--name-only', '--no-renames', '-z', at) + git(top, 'ls-files', '--others', '--exclude-standard', '-z')).split('\0').filter(f => /\.(rt|antt)$/.test(f));
+  const roots = new Map(); for (const f of names) { const m = /^(?:(.*)\/)?(src|specs)\/(.*)$/.exec(f); if (!m) { if (/\.rt$/.test(f)) roots.set(f, [f]); continue; } const r = m[1] ?? '.'; const x = roots.get(r) ?? roots.set(r, []).get(r); x.push(`${m[2]}/${m[3]}`); }
+  const out = []; for (const [root, changed] of roots) {
+    const lone = /\.rt$/.test(root); const old = {}; const list = git(top, 'ls-tree', '-r', '--name-only', '-z', at, '--', lone ? root : root === '.' ? '.' : root + '/').split('\0').filter(f => /\.(rt|rs|antt)$/.test(f)); for (const f of list) { const rel = lone ? path.posix.basename(f) : root === '.' ? f : f.slice(root.length + 1); if (lone || /^(src|specs|proofs)\//.test(rel)) old[rel] = git(top, 'show', `${at}:${f}`); }
+    const specs = changed.some(f => f.startsWith('specs/')); const full = f => path.join(top, lone ? root : path.join(root, f)); const now = {}; if (lone) { if (fs.existsSync(full())) now[path.posix.basename(root)] = fs.readFileSync(full(), 'utf8'); } else { const any = ['src', 'specs', 'proofs'].flatMap(s => walk(path.join(top, root, s))); for (const f of any) now[path.relative(path.join(top, root), f).split(path.sep).join('/')] = fs.readFileSync(f, 'utf8'); }
+    const mains = new Set(lone ? [path.posix.basename(root)] : [...Object.keys(old), ...Object.keys(now)].filter(f => /^src\/.*\.rt$/.test(f) && (specs || changed.includes(f)))); for (const main of mains) out.push({ file: lone ? root : path.posix.join(root, main), main, before: main in old ? old : null, after: main in now ? now : null });
+  } return out;
+}
+function walk(d) { if (!fs.existsSync(d)) return []; return fs.readdirSync(d, { withFileTypes: true }).flatMap(e => e.isDirectory() ? walk(path.join(d, e.name)) : /\.(rt|rs|antt)$/.test(e.name) ? [path.join(d, e.name)] : []); }

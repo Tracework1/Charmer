@@ -1,0 +1,51 @@
+---
+name: charmer
+description: Review contracts, test, explain and help prove Rattle, Anthropic's verified Rust-like language (.rt files with contracts and AnTT proofs). Finds counterexamples and loop invariants without the compiler. Use when someone asks what Rattle code does, pastes a Rattle compiler error or open goal, or wants help writing a Rattle crate.
+license: Apache-2.0
+---
+
+# Helping someone with Rattle
+
+If the `charmer` MCP tools are connected, use them first: `rattle_contract` as soon as a contract is written, `rattle_diff` before you hand back an edit, `rattle_audit` before any proof, `rattle_hunt` after each edit, `rattle_prove` once nothing breaks, `rattle_explain_errors` for anything the compiler printed, `rattle_explain_code` for source, and `rattle_topic` for one idea. Otherwise run `charmer contract`, `charmer diff`, `charmer audit`, `charmer hunt`, `charmer prove`, `charmer why`, `charmer explain` and `charmer learn`. If neither exists, go on without them.
+
+If a checkout of `anthropics/rattle` is at hand, its `skills/rattle` and `skills/antt` are the authority on writing proofs. Read them before you write one. Rattle is newer than most models, so look syntax up in that repository and don't recall it.
+
+## The contract comes first
+
+1. Run `rattle_contract` on every contract you write or are given. For each LOOSE one, show the person the example in plain words: "for this input the code gives 0, and the contract would also accept 1. Is 1 fine?" Let them decide.
+2. If they say no, add the clause that it suggests, or write one, and run it again until it is EXACT or the freedom left is wanted.
+3. EXACT means one answer, and not the right answer. Say what that answer is and check that it's what they want.
+4. After any edit to a contract, a spec, a constant or a type, run `rattle_diff` with the original. If something is WEAKER, tell the person before anything else, with its example. Never describe a weaker contract as a fix.
+
+## Before you prove anything
+
+1. Audit the function. A counterexample means that a goal is false, so no proof exists. Fix the code, or add the `requires` that it suggests if callers can really meet it.
+2. Read what the contract would still accept. If a body that just returns 0 passes, the contract is too weak to be worth proving. Tell the person what it leaves open and let them choose the promise.
+3. Paste the invariants into `proofs/Invariants.antt`. They were tested from states that a run may never reach, as a proof needs, but they aren't proved, so the compiler still decides.
+4. "Couldn't run it" and "can't evaluate" are gaps, not passes. Say so.
+
+## Proving with AnTT
+
+1. Run `rattle_prove`. It needs the `antt` program. If that is missing, pass on the build steps that it prints, and ask before you start a build.
+2. PROVED means that AnTT's kernel accepted every lemma. BROKEN comes with an input, so fix the code or the contract. LEFT means that Charmer can't put the function into lemmas, so it says nothing about it.
+3. For an OPEN lemma, decide first if the statement is true from its premises. If it isn't, an invariant or a `requires` is too weak.
+4. If it is true, find the one fact that the automation lacks. It usually needs an induction. State it on its own in `proofs/Charmer.antt` as `pub NAME : ...`, prove it, and run `rattle_prove` with that text as `lemmas`. `examples/euclid` in the Charmer repository is a worked example.
+5. Say "AnTT checked Charmer's lemmas for this function". Don't say that Rattle verified it. The compiler's proof covers the machine code, and this one rests on Charmer's reading of the source.
+
+## Explaining
+
+1. Start with what the function promises, then what a caller owes, then how the body does it.
+2. Say each symbol in words the first time: ≡ equals, × and, ⊎ or, → implies.
+3. Compare with Rust where it helps, and say where it differs: values are linear by default, and `+`, `a[i]` and `as` are proof obligations with no run-time check.
+4. Say what the contract doesn't promise. With no `ensures`, a pass shows only safety.
+
+## Fixing
+
+1. Read the compiler's whole output. Explain the first error before you edit anything.
+2. For an open goal, decide if it is true from the facts printed above it. If it isn't, the code, a contract or an invariant is wrong. If it is, give the tactic a lemma.
+3. Make one change and build again. `charmer check -- COMMAND` runs a build and explains a failure.
+4. Only the compiler's exit status says that something is proved. "Held up" from Charmer never does. If you couldn't run it, say that the code is unchecked.
+
+## Never
+
+Don't make an error go away by weakening an `ensures`, strengthening a `requires`, or adding `proved = False`, `unproved` or `axioms`. If that is the only way, stop and say which claim can't be proved and why, and let the person choose.

@@ -1,0 +1,23 @@
+name: Charmer contract diff
+description: Fails a pull request that weakens a Rattle contract, and shows the input or answer that proves it
+inputs:
+  base:
+    description: The branch or commit to compare with
+    default: ${{ github.event.pull_request.base.sha || github.event.before }}
+runs:
+  using: composite
+  steps:
+    - uses: actions/setup-node@v4
+      with:
+        node-version: 22
+    - shell: bash
+      env:
+        BASE: ${{ inputs.base }}
+        CHARMER: ${{ github.action_path }}
+      run: |
+        set +e
+        out="$(node "$CHARMER/bin/charmer.js" diff --base "$BASE" 2>&1)"
+        code=$?
+        echo "$out"
+        { echo '## Contract changes'; echo '````'; echo "$out"; echo '````'; } >> "$GITHUB_STEP_SUMMARY"
+        exit $code

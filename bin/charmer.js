@@ -1,0 +1,78 @@
+#!/usr/bin/env node
+import fs from 'node:fs'; import { spawn } from 'node:child_process';
+import { diagnose, render } from '../src/diagnostics.js'; import { explain } from '../src/explain.js'; import { TOPICS } from '../src/topics.js'; import { scaffold } from '../src/scaffold.js';
+import { audit, report } from '../src/engine/index.js'; import { crateOf } from '../src/crate.js';
+const HELP = `charmer: a buddy for the Rattle language
+
+  charmer audit FILE.rt [NAME]  run the code, hunt for inputs that break it, score its
+                                contracts and work out loop invariants
+  charmer hunt FILE.rt [NAME]   only the hunt, with a trace of each failure
+  charmer contract FILE.rt [NAME]
+                                what the contract really allows: an answer it shouldn't
+                                accept, or a proof that it accepts only one
+  charmer diff OLD NEW          what an edit did to the contracts, by meaning and not by text
+  charmer diff --base REF       the same for a git branch. Exits with 1 if one got weaker
+  charmer prove FILE.rt [NAME]  write the proof, and have Anthropic's proof checker (antt)
+                                check it. --antt PATH says where that is, and --out DIR
+                                keeps the proof
+  charmer explain FILE.rt...    what the code does and promises, in plain English
+  charmer why [LOG]             explain compiler errors, from a file or a pipe
+  charmer check -- COMMAND...   run your build, and explain it if it fails
+  charmer learn [TOPIC]         short lessons: ${Object.keys(TOPICS).join(', ')}
+  charmer new DIR               start a small crate with a contract and a proof
+  charmer mcp                   serve the same tools to Claude over MCP
+
+  --json    machine-readable output, for audit, hunt, contract, diff, prove, explain and why
+  --seed N  try different inputs
+  --short   leave out the "why" lines
+
+Examples:
+  charmer audit examples/bank/src/lib.rt
+  bazel build //my:crate 2>&1 | charmer why
+  charmer check -- bazel run //my:crate.dev`;
+const argv = process.argv.slice(2); const split = argv.indexOf('--'); const own = split < 0 ? argv : argv.slice(0, split);
+const si = own.indexOf('--seed'); const seed = si < 0 ? undefined : +own.splice(si, 2)[1];
+const take = n => { const i = own.indexOf(n); if (i < 0) return undefined; const v = own.splice(i, 2)[1]; if (!v) { console.error(`${n} needs a path`); process.exit(2); } return v; }; const anttAt = take('--antt'), outDir = take('--out'), baseRef = take('--base');
+const json = own.includes('--json'), short = own.includes('--short'); const [cmd, ...rest] = own.filter(a => a !== '--json' && a !== '--short');
+const fail = (s, code = 2) => { console.error(s); process.exit(code); };
+const read = f => { try { return fs.readFileSync(f, 'utf8'); } catch (e) { fail(f === 0 ? 'Nothing was piped in.' : `can't read ${f}: ${e.code}`); } };
+const plain = list => list.map(({ rule, goals, ...d }) => ({ ...d, rule: rule && { id: rule.id, title: rule.title, why: rule.why, fix: rule.fix, see: rule.see, rust: rule.rust }, goals: goals.map(g => ({ name: g.name, line: g.line, claim: g.claim, title: g.about?.title, fix: g.about?.fix })) }));
+switch (cmd) {
+  case 'audit': case 'hunt': {
+    if (!rest[0]) fail(`Which file? For example: charmer ${cmd} src/lib.rt`); if (seed !== undefined && !Number.isFinite(seed)) fail('--seed takes a number'); read(rest[0]); const c = crateOf(rest[0]); const a = audit(c.files, c.main, { only: rest[1], crate: c.crate, seed, shallow: cmd === 'hunt' });
+    if (rest[1] && !a.functions.length) fail(`No function called ${rest[1]} in ${rest[0]}.`); if (cmd === 'hunt') for (const f of a.functions) { delete f.contract; delete f.loops; }
+    console.log(json ? JSON.stringify(a, null, 2) : report(a, { trace: cmd === 'hunt' })); process.exitCode = a.functions.some(f => f.status === 'broken') ? 1 : 0; break; }
+  case 'contract': case 'diff': {
+    const { review, diff, renderReview, renderDiff, hurts } = await import('../src/contract.js'); const { findAntt } = await import('../src/prover.js'); const found = findAntt(anttAt); if (anttAt && found.why) fail(found.why); const antt = found.why ? null : found;
+    if (cmd === 'contract') { if (!rest[0]) fail('Which file? For example: charmer contract src/lib.rt'); read(rest[0]); const c = crateOf(rest[0]); let r; try { r = review(c.files, c.main, { only: rest[1], antt, seed }); } catch (e) { fail(e.message, 3); } if (rest[1] && !r.length) fail(`No function called ${rest[1]} in ${rest[0]}.`); console.log(json ? JSON.stringify(r, null, 2) : renderReview(r, { short, antt })); process.exitCode = r.some(x => ['broken', 'empty'].includes(x.status)) ? 1 : 0; break; }
+    let jobs; try { if (baseRef) { const { changes } = await import('../src/git.js'); jobs = changes(baseRef); } else { if (rest.length !== 2) fail('Compare what? For example: charmer diff --base main, or charmer diff old/src/lib.rt new/src/lib.rt'); rest.forEach(read); const a = crateOf(rest[0]), b = crateOf(rest[1]); const files = { ...a.files }; if (a.main !== b.main) { files[b.main] = files[a.main]; delete files[a.main]; } jobs = [{ file: rest[1], main: b.main, before: files, after: b.files }]; } } catch (e) { fail(e.message); }
+    const all = jobs.map(j => { try { if (!j.after) return { file: j.file, functions: [{ name: 'the whole file', line: null, status: 'gone', findings: [], had: 1 }], same: 0, body: 0 }; return { file: j.file, ...diff(j.before ?? { [j.main]: '' }, j.after, j.main, { antt, seed }) }; } catch (e) { return { file: j.file, functions: [{ name: 'the whole file', line: null, status: 'unknown', findings: [], why: e.message }], same: 0, body: 0 }; } });
+    console.log(json ? JSON.stringify(all, null, 2) : all.length ? all.map(d => `${d.file}\n\n${renderDiff(d, { antt })}`).join('\n\n') : 'No Rattle contracts or specs changed.'); process.exitCode = all.some(d => d.functions.some(hurts)) ? 1 : 0; break; }
+  case 'prove': {
+    if (!rest[0]) fail('Which file? For example: charmer prove src/lib.rt'); read(rest[0]); const { prove, findAntt, render: say, HOW } = await import('../src/prover.js'); const antt = findAntt(anttAt); if (antt.why) fail(`${antt.why}.\n\n${HOW}`); const c = crateOf(rest[0]); let r; try { r = prove(c.files, c.main, antt, { only: rest[1], seed }); } catch (e) { fail(e.message, 3); }
+    if (rest[1] && !r.functions.length) fail(`No function called ${rest[1]} in ${rest[0]}.`); if (outDir) { const path = await import('node:path'); for (const [f, t] of Object.entries(r.files)) { const to = path.join(outDir, f); fs.mkdirSync(path.dirname(to), { recursive: true }); fs.writeFileSync(to, t); } fs.writeFileSync(path.join(outDir, 'antt-project.json'), JSON.stringify({ name: 'charmer', mounts: { std: antt.lib, native: path.join(antt.lib, 'native') }, 'native-extensions': ['nat'] }, null, 2) + '\n'); }
+    console.log(json ? JSON.stringify(r, null, 2) : say(r, { short })); process.exitCode = r.functions.length && r.functions.every(f => f.status === 'proved') && !r.broken.length ? 0 : 1; break; }
+  case 'explain': {
+    if (!rest.length) fail('Which file? For example: charmer explain src/lib.rt');
+    const all = rest.map(f => explain(read(f), f)); console.log(json ? JSON.stringify(all.map(x => x.data), null, 2) : all.map(x => x.text).join('\n\n')); break; }
+  case 'why': {
+    if (!rest.length && process.stdin.isTTY) fail('Pipe the build\'s output in, or name a log: charmer why build.log');
+    const list = diagnose(read(rest[0] ?? 0)); console.log(json ? JSON.stringify(plain(list), null, 2) : render(list, { beginner: !short })); break; }
+  case 'check': {
+    const run = split < 0 ? [] : argv.slice(split + 1); if (!run.length) fail('What should I run? For example: charmer check -- bazel build //my:crate');
+    const p = spawn(run[0], run.slice(1), { stdio: ['inherit', 'pipe', 'pipe'] }); let log = '';
+    p.stdout.on('data', d => { log += d; process.stdout.write(d); }); p.stderr.on('data', d => { log += d; process.stderr.write(d); });
+    p.on('error', e => fail(`can't run ${run[0]}: ${e.code}`, 127));
+    p.on('close', (code, signal) => {
+      // The build's own exit status is the verdict. Charmer only explains it.
+      if (code === 0) console.log('\ncharmer: the command succeeded.'); else { const list = diagnose(log); console.log('\n---- charmer ----\n' + (list.length ? render(list, { beginner: !short }) : `The command failed (${signal ?? 'exit ' + code}), and printed no Rattle errors that I can read.`)); }
+      process.exit(code ?? 1); }); break; }
+  case 'learn': {
+    if (!rest[0]) { for (const [k, t] of Object.entries(TOPICS)) console.log(k.padEnd(12) + t[0]); break; }
+    const t = Object.hasOwn(TOPICS, rest[0]) ? TOPICS[rest[0]] : fail(`No lesson called ${rest[0]}. Try: ${Object.keys(TOPICS).join(', ')}`); console.log(`${t[0]}\n\n${t[1]}\n\nRead next: github.com/anthropics/rattle/blob/main/${t[2]}`); break; }
+  case 'new': {
+    if (!rest[0]) fail('Name a folder: charmer new hello'); try { console.log(scaffold(rest[0]).map(f => `wrote ${rest[0]}/${f}`).join('\n') + `\n\nNext: charmer explain ${rest[0]}/src/lib.rt`); } catch (e) { fail(e.message); } break; }
+  case 'mcp': (await import('../src/mcp.js')).serve(); break;
+  case undefined: case 'help': case '--help': case '-h': console.log(HELP); break;
+  default: fail(`Unknown command ${cmd}.\n\n${HELP}`);
+}

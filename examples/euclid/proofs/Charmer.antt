@@ -1,0 +1,22 @@
+-- The one fact that `charmer prove` can't find by itself. It takes an induction.
+from Prim.Native.Nat use ℕ, zero, suc, ◌%◌, ◌≤◌
+from native.Nat use mod-lt, zero-lt-suc
+from std.Logic use ◌≢◌
+from std.Path use refl, ◌≡◌
+from specs use gcd, steps
+
+-- Any two counts that are high enough give the same answer.
+steps-enough : (j k b a : ℕ) → b ≤ j → b ≤ k → steps j b a ≡ steps k b a
+steps-enough zero zero b a h1 h2 = refl
+steps-enough zero (suc k) zero a h1 h2 = refl
+steps-enough (suc j) zero zero a h1 h2 = refl
+steps-enough zero (suc k) (suc b) a h1 h2 = grind
+steps-enough (suc j) zero (suc b) a h1 h2 = grind
+steps-enough (suc j) (suc k) zero a h1 h2 = refl
+steps-enough (suc j) (suc k) (suc b) a h1 h2 =
+    steps-enough j k (a % suc b) (suc b) (omega (mod-lt a (zero-lt-suc b))) (omega (mod-lt a (zero-lt-suc b)))
+
+pub gcd-step : (a b : ℕ) → b ≢ 0 → gcd (a % b) b ≡ gcd b a
+gcd-step a zero h = grind
+gcd-step a (suc b) h =
+    steps-enough (a % suc b) b (a % suc b) (suc b) omega (omega (mod-lt a (zero-lt-suc b)))

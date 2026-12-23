@@ -1,0 +1,3 @@
+// Copies the page and the engine it runs into dist/, ready to serve from any static host.
+import fs from 'node:fs'; const at = p => new URL('../' + p, import.meta.url); fs.rmSync(at('dist'), { recursive: true, force: true }); fs.cpSync(at('web'), at('dist'), { recursive: true }); fs.cpSync(at('src/engine'), at('dist/engine'), { recursive: true });
+const read = f => fs.readFileSync(at(f), 'utf8'); fs.writeFileSync(at('dist/bank.js'), `export default ${JSON.stringify({ name: 'Spot the bugs', src: read('examples/bank/src/lib.rt'), specs: read('examples/bank/specs/Lib.antt') }, null, 1)};\n`); console.log('wrote dist/');

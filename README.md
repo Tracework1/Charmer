@@ -1,0 +1,211 @@
+# Charmer
+
+**A proof shows that your code keeps its contract. Charmer shows what the contract lets through.**
+
+[Rattle](https://github.com/anthropics/rattle) is Anthropic's Rust-like language where code ships with its proof. That moves the review from the code to the contract, and a contract is easy to get wrong. This one is proved, and it reads well:
+
+```rust
+pub fn fee(amount: u32, most: u32) -> u32
+    ensures { result ≤ most }
+```
+
+```
+$ charmer contract examples/bank/src/lib.rt
+
+EXACT   average  line 27
+          Proved by AnTT: for every allowed input, this contract accepts one answer.
+LOOSE   fee  line 35
+          fee(0, 1) gives 0. The contract would also accept 1.
+```
+
+You don't need to read AnTT to answer "is 1 also fine?".
+
+Charmer has its own engine for Rattle code and contracts, so you don't need the compiler, which takes hours and 32 GB of memory to build. It needs only Node 18 or later, has no dependencies, works on Windows, Mac and Linux, and runs in a browser. For the proofs it uses AnTT, Anthropic's own proof checker, which builds in about 20 minutes.
+
+Unofficial. Not made or endorsed by Anthropic.
+
+## Catch an edit that weakens a contract
+
+An agent that can't prove a contract may change it. Charmer compares the two versions by what they mean:
+
+```
+$ charmer diff --base main
+
+WEAKER  fee  line 35
+          It promises less: for fee(2, 1) it now accepts 2, which the old contract refused.
+SAFE    average  line 27
+          Proved by AnTT: the new contract can stand in for the old one everywhere.
+```
+
+- A reworded contract that means the same passes, and AnTT proves it where its automation can.
+- A weaker one fails, with an input or an answer that shows it.
+- It looks past the contract's text, so it also sees a changed definition in `specs/`, a changed constant, and a type that promises less than before.
+
+In a GitHub workflow:
+
+```yaml
+- uses: actions/checkout@v4
+  with:
+    fetch-depth: 0
+- uses: Tracework1/Charmer@main
+```
+
+## What else it does
+
+```sh
+charmer audit examples/bank/src/lib.rt
+```
+
+**It hunts for inputs that break your code**, makes them as small as it can, and works out what `requires` would rule them out.
+
+```
+✗ average  line 27: found an input that breaks it
+    average(1, u32::MAX)
+    line 30: the number doesn't fit. 4294967296 doesn't fit in u32
+      (a + b) / 2
+    This rules it out: requires { a + b < 2 ^ 32 }
+```
+
+**It works out loop invariants**, which are the hardest part of most proofs, and writes the file for you.
+
+```
+abbrev pub total {𝓁} : total-given {𝓁, _}
+total = record {
+  loop-i = λ now. now.sum ≡ sum (take now.i now.entries.now);
+  loop-i-measure = λ now. length now.entries.now - now.i;
+}
+```
+
+**It writes proofs, and AnTT checks them.** Charmer turns a function into short statements of pure maths: this index is in bounds, this turn of the loop keeps the invariant, this result meets the contract. AnTT accepts or refuses each one.
+
+```
+$ charmer prove examples/bank/src/lib.rt --short
+BROKEN   average  line 30  average(1, u32::MAX) breaks it: 4294967296 doesn't fit in u32
+PROVED   fee  line 35  2 lemmas
+PROVED   total  line 43  7 lemmas
+```
+
+When AnTT's automation gets stuck, Charmer shows the exact statement that is missing. You, or Claude, prove that one fact in `proofs/Charmer.antt` and run it again. [`examples/euclid`](examples/euclid) does this for the greatest common divisor, and shows that the loop always ends and gives the right answer.
+
+**It explains compiler errors** in plain English, with a fix and the Rust equivalent: `bazel build //my:crate 2>&1 | charmer why`
+
+## Install
+
+```sh
+git clone https://github.com/Tracework1/Charmer
+cd Charmer
+npm link
+```
+
+| Command | What you get |
+|---|---|
+| `charmer audit FILE [NAME]` | Broken inputs, loose contracts and loop invariants, for a file or one function |
+| `charmer contract FILE [NAME]` | What each contract allows, with a second answer or a proof that there is none |
+| `charmer diff --base REF` | Contracts that an edit weakened. `charmer diff OLD NEW` compares two files |
+| `charmer hunt FILE [NAME]` | Only the hunt, with a step by step trace of each failure |
+| `charmer prove FILE [NAME]` | The proof, written by Charmer and checked by AnTT |
+| `charmer why [LOG]` | Compiler errors explained, from a file or a pipe |
+| `charmer explain FILE` | What the code promises, in plain English |
+| `charmer check -- COMMAND` | Runs your build and explains it if it fails |
+| `charmer learn [TOPIC]` | Short lessons |
+| `charmer new DIR` | A small crate to start from |
+| `charmer mcp` | The same tools for Claude |
+
+`audit`, `hunt` and `diff` exit with 1 if they find something, so they work in CI. `--json` gives the data.
+
+**For `prove`**, build AnTT once, on Linux with Rust installed:
+
+```sh
+git clone https://github.com/anthropics/rattle
+cd rattle/antt && cargo build --release -p antt
+export ANTT=$PWD/target/release/antt
+```
+
+It needs about 9 GB of memory. `charmer prove` prints a slower build that gets by on 5 if you have less. Everything else works without it.
+
+**With Claude:** run `claude mcp add charmer -- charmer mcp`, and copy `skill/charmer` into `~/.claude/skills/`. Claude can then check that a claim is true before it tries to prove it.
+
+**In a browser:** `npm run web` writes a static site to `dist/`. The code that people type stays on their machine.
+
+## How do you know it's right?
+
+Proved code has no counterexamples. So we run Charmer over every crate in Anthropic's repository that is built with proofs. If it reports one, Charmer has a bug.
+
+At commit 3237c14:
+
+| | |
+|---|---|
+| Proved functions run | 2,437 |
+| Runs | 304,491 |
+| False alarms | **0** |
+| Loops given an invariant that is enough | 182 of 203 |
+| Compiler errors explained, out of 1,822 in its tests | 1,754 |
+
+Run it yourself with `npm run regress -- PATH_TO_RATTLE --loops`. It takes about a minute. The number of runs varies a little with the machine's speed.
+
+`contract` and `diff` answer each question twice: by searching for a real answer, and by asking AnTT for a proof. The two share no code for judging, so if they ever disagree, one of them is wrong. For `diff`, the test takes contracts apart one clause at a time and compares both ways:
+
+| | |
+|---|---|
+| Contracts that the search could judge | 570 |
+| Proved to accept one answer | 180 |
+| Found loose, with an example | 102 |
+| Edits compared | 3,052 |
+| Of those, found weaker with an example | 452 |
+| Proved safe | 337 |
+| Search and proof disagree | **0** |
+
+Most of the loose ones are tests that only mean to check one thing, so loose isn't a bug in them.
+
+`prove` gets its own checks, since a prover that can be fooled is worse than none:
+
+| | |
+|---|---|
+| Functions in those crates with something to prove, that Charmer could put into lemmas | 137 |
+| Proved by AnTT with no help | 101 |
+| Functions broken on purpose, with a known counterexample | 275 |
+| Of those, wrongly proved | **0** |
+| Inputs to random programs, where the lemmas had to match what the code did | 80,250 |
+| Disagreements | **0** |
+
+Another 342 functions were so simple that there was nothing to show. The random programs don't have loops or calls in them. Run these with `npm run contract-regress -- PATH_TO_RATTLE`, `npm run prove-regress -- PATH_TO_RATTLE` and `npm run fuzz`. They have already earned their keep: they caught two mistakes in `prove` before its first release.
+
+On the two examples in Anthropic's own guide to writing invariants, `small` and `find`, Charmer comes up with the same invariants as the guide.
+
+## How it works
+
+1. **It runs the code.** An interpreter checks each step that the compiler would ask you to prove: overflow, division, casts, indices, a callee's `requires` and a type's invariant.
+2. **It evaluates the logic.** A second evaluator computes AnTT clauses and your `specs/` on real values. `(i : ℕ) →` ranges over infinitely many numbers, so an answer can also be "true as far as I looked", and that is never reported as a failure.
+3. **It tests invariants the way a proof does.** It restates your `ensures` for the part of the input seen so far, and adds bounds between variables. Then it starts the loop from made-up states that satisfy the candidate, runs one turn, and drops whatever breaks. It keeps the shortest set that still gets you to the contract.
+
+4. **It asks what a contract allows.** It takes a real input, makes many answers near the real one, and evaluates the clauses on each. It never uses the body to excuse an answer. For the proof, AnTT gets two answers that both meet the contract and has to show that they are equal.
+5. **It writes lemmas for AnTT.** It follows every path through a function and states what has to be true on each. A counterexample always comes first, so it never asks AnTT to prove something that it already knows is false.
+
+## Other tools
+
+The Rattle community has built a lot in a short time. Charmer is for one gap, and these do things that it doesn't:
+
+- [rattle-mutate](https://github.com/MacHatter1/rattle-mutate) breaks function bodies and runs the real compiler on them. Use it if you have the compiler built.
+- [rattle-witness](https://github.com/burhankhatri/rattle-witness) checks contracts against tests that you already have.
+- [rattle-assure](https://github.com/EuanSmith2/rattle-assure) and [rattle-guard](https://github.com/Krshs90/rattle-guard) scan for axioms, `unproved` code and other shortcuts, which Charmer doesn't look for.
+
+## Limits
+
+- **EXACT isn't "right".** It means that the contract allows one answer. A person still has to say that it's the answer they want.
+- **EXACT? and SAFE? aren't proofs.** The question mark means that the search found nothing, and AnTT wasn't there or didn't find a proof.
+
+- **Holding up isn't a proof.** It means that no input Charmer tried breaks the code.
+- **`prove` isn't the Rattle compiler's theorem.** AnTT checks the maths. Charmer does the reading of the code into that maths, and it could have a bug. The compiler's proof goes all the way down to the machine code.
+- **`prove` covers part of the language**: unsigned numbers, booleans, slices, arrays, `Vec`, `Option`, tuples, structs, `&mut`, `match`, loops and calls. It says why it leaves a function out. The main reasons are generics, the Rust dialect, signed numbers and enums.
+- **It can't run everything.** In the crates above it couldn't run 1,910 functions, and it couldn't read some items at all. The main reasons are locks and atomics, `unsafe`, `async`, destructors and contracts that come from the standard library's traits. It says so for each one and never counts it as a pass.
+- **The generated files haven't been through the real compiler.** AnTT accepts the invariants as maths, and the layout of `proofs/Invariants.antt` follows Anthropic's guide, but we haven't had a machine that can build all of Rattle. If you have one, please tell us how it goes.
+- Generic functions are tried with one type for each parameter: `u8`, or a type in the crate that has the trait.
+- Rattle is a research preview that its authors don't maintain. Don't use it in production.
+
+## Contributing
+
+`npm test` runs the tests. For a change to the engine, also run the regression, which has to stay at 0 false alarms. For a change to `src/engine/prove.js`, run `prove-regress` and `fuzz` too. New explanations go in `data/rules.js`.
+
+## License
+
+Apache 2.0. See [NOTICE](NOTICE) for the parts that come from Anthropic's repository.
