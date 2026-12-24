@@ -12,3 +12,5 @@ export function changes(base, dir = '.') {
   } return out;
 }
 function walk(d) { if (!fs.existsSync(d)) return []; return fs.readdirSync(d, { withFileTypes: true }).flatMap(e => e.isDirectory() ? walk(path.join(d, e.name)) : /\.(rt|rs|antt)$/.test(e.name) ? [path.join(d, e.name)] : []); }
+/** The crate around one file as it was at a commit, or undefined if nothing in it that matters changed. */
+export function before(file, base) { const real = f => { try { return fs.realpathSync(f); } catch { return path.resolve(f); } }; const dir = path.dirname(path.resolve(file)); const top = git(dir, 'rev-parse', '--show-toplevel').trim(), me = real(file); const j = changes(base, dir).find(x => real(path.join(top, x.file)) === me); return j ? j.before ?? undefined : undefined; }

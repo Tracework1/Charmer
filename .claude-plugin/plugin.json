@@ -1,0 +1,29 @@
+{
+  "name": "charmer",
+  "version": "0.5.0",
+  "description": "Checks Rattle code while an agent writes it. Finds inputs that break it, contracts that allow a wrong answer, and edits that weaken a promise.",
+  "author": {
+    "name": "Tracework1",
+    "url": "https://github.com/Tracework1"
+  },
+  "homepage": "https://github.com/Tracework1/Charmer",
+  "repository": "https://github.com/Tracework1/Charmer",
+  "license": "Apache-2.0",
+  "keywords": [
+    "rattle",
+    "formal-verification",
+    "contracts",
+    "antt"
+  ],
+  "displayName": "Charmer",
+  "mcpServers": {
+    "charmer": {
+      "command": "node",
+      "args": [
+        "${CLAUDE_PLUGIN_ROOT}/bin/charmer.js",
+        "mcp"
+      ]
+    }
+  },
+  "icon": "./.claude-plugin/icon.png"
+}

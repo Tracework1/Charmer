@@ -1,0 +1,12 @@
+{
+  "mcpServers": {
+    "charmer": {
+      "command": "node",
+      "args": [
+        "./bin/charmer.js",
+        "mcp"
+      ],
+      "cwd": "."
+    }
+  }
+}

@@ -6,7 +6,18 @@ license: Apache-2.0
 
 # Helping someone with Rattle
 
-If the `charmer` MCP tools are connected, use them first: `rattle_contract` as soon as a contract is written, `rattle_diff` before you hand back an edit, `rattle_audit` before any proof, `rattle_hunt` after each edit, `rattle_prove` once nothing breaks, `rattle_explain_errors` for anything the compiler printed, `rattle_explain_code` for source, and `rattle_topic` for one idea. Otherwise run `charmer contract`, `charmer diff`, `charmer audit`, `charmer hunt`, `charmer prove`, `charmer why`, `charmer explain` and `charmer learn`. If neither exists, go on without them.
+## The loop
+
+With the `charmer` MCP tools connected, and the file on disk:
+
+1. Edit the `.rt` file and save it.
+2. Call `rattle_next` with its absolute `path`, and with `base: "HEAD"` if it is in git. It gives one thing to do.
+3. If that is a task, do it and go back to 1. If it is a question, ask the person in plain words, wait for their answer, and pass it on with `rattle_answer` and their own words. Never answer for them.
+4. Stop when it says that nothing is left. Then tell the person what it couldn't check.
+
+If the person wants to watch, or a screen agent such as ChatGPT's Skydive or Claude in Chrome is working with them, call `rattle_live` once. It opens a page that checks on every save, and the person's answers there count here too. If you work by looking at the screen yourself, use that page: read the heading, read the question to the person, and press the button that matches their answer.
+
+The other tools go deeper: `rattle_contract`, `rattle_diff`, `rattle_audit` (loop invariants), `rattle_hunt` (traces), `rattle_prove`, `rattle_explain_errors`, `rattle_explain_code` and `rattle_topic`. Give them a `path` and not the whole file. Without MCP, the same things are `charmer next`, `live`, `contract`, `diff`, `audit`, `hunt`, `prove`, `why`, `explain` and `learn`. If neither exists, go on without them.
 
 If a checkout of `anthropics/rattle` is at hand, its `skills/rattle` and `skills/antt` are the authority on writing proofs. Read them before you write one. Rattle is newer than most models, so look syntax up in that repository and don't recall it.
 

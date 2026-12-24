@@ -1,12 +1,12 @@
 {
   "name": "rattle-charmer",
-  "version": "0.4.1",
-  "description": "Shows what a Rattle contract really allows and whether an edit weakened it, finds counterexamples, works out loop invariants, and writes proofs that AnTT checks. CLI, MCP server, browser page and Claude skill.",
+  "version": "0.5.0",
+  "description": "Shows what a Rattle contract really allows and whether an edit weakened it, finds counterexamples, works out loop invariants, and writes proofs that AnTT checks. Live window for Skydive and other screen agents, plugin for Codex and Claude Code, CLI, MCP server and browser page.",
   "type": "module",
   "bin": { "charmer": "bin/charmer.js" },
   "engines": { "node": ">=18" },
   "scripts": { "test": "node --test test/*.test.js", "coverage": "node scripts/coverage.js", "regress": "node scripts/regress.js", "prove-regress": "node scripts/prove-regress.js", "contract-regress": "node scripts/contract-regress.js", "fuzz": "node scripts/fuzz.js", "web": "node scripts/build-web.js" },
-  "files": ["bin", "src", "data", "skill", "examples", "web", "scripts/build-web.js", "LICENSE", "NOTICE", "README.md"],
-  "keywords": ["rattle", "antt", "formal-verification", "mcp", "claude"],
+  "files": ["bin", "src", "data", "skills", ".claude-plugin", ".codex-plugin", ".agents", "examples", "web", "scripts/build-web.js", "LICENSE", "NOTICE", "README.md"],
+  "keywords": ["rattle", "antt", "formal-verification", "mcp", "claude", "codex", "chatgpt", "skydive"],
   "license": "Apache-2.0"
 }

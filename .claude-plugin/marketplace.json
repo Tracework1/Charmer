@@ -1,0 +1,14 @@
+{
+  "name": "charmer",
+  "owner": {
+    "name": "Tracework1"
+  },
+  "description": "Charmer, a checker for Rattle code",
+  "plugins": [
+    {
+      "name": "charmer",
+      "source": "./",
+      "description": "Checks Rattle code while an agent writes it. Finds inputs that break it, contracts that allow a wrong answer, and edits that weaken a promise."
+    }
+  ]
+}

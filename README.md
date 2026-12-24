@@ -22,9 +22,42 @@ You don't need to read AnTT to answer "is 1 also fine?".
 
 Charmer has its own engine for Rattle code and contracts, so you don't need the compiler, which takes hours and 32 GB of memory to build. It needs only Node 18 or later, has no dependencies, runs in a browser, and is tested on Windows and Linux. It should work on a Mac too, but that is not tested yet. For the proofs it uses AnTT, Anthropic's own proof checker, which builds in about 20 minutes.
 
-Unofficial. Not made or endorsed by Anthropic.
+Unofficial. Not made or endorsed by Anthropic or OpenAI.
 
 [`examples/index`](examples/index) is a database lookup that promises every row it returns matches the key. Charmer finds the smallest index where that isn't enough, `lookup(&[0], 0)`, and AnTT will prove a version that always returns nothing.
+
+## A buddy beside your editor
+
+```sh
+charmer live
+```
+
+<img src="docs/live.png" width="820" alt="The live window. On the left, a list of functions. On the right, an input that breaks average, the line where it happens, and a question with a yes button and a no button.">
+
+A small window opens. Every time that you or an agent saves a `.rt` file, Charmer checks it and shows one thing: an input that breaks it, a contract that got weaker, or a second answer that the contract would accept. Questions have two buttons. If your answer adds a clause, Charmer adds it, and you can undo it. If the code has to change, one button copies the task for your coding agent. Your answers are kept in `.charmer/answers.json`, so nobody asks twice.
+
+It runs on your computer only, and your code goes nowhere.
+
+**With ChatGPT's Skydive.** Skydive can see and use your screen, but it can't load plugins, skills or MCP tools today. The live window is made for that: plain text, one question at a time, and buttons that say what they do. Run `charmer setup skydive` for a short text to paste into Skydive's custom instructions. It then reads each question to you and presses the button that you choose. It works for Claude in Chrome and other agents that use a screen too.
+
+**With Codex and the ChatGPT desktop app:**
+
+```sh
+codex plugin marketplace add Tracework1/Charmer
+codex plugin add charmer@charmer
+```
+
+**With Claude Code:**
+
+```
+/plugin install charmer --marketplace Tracework1/Charmer
+```
+
+Both plugins bring the same tools and skill. The agent edits, calls `rattle_next`, does what it says, and repeats until nothing is left. When a question is about what a contract should mean, it is told to ask you, and to write down your words. That is an instruction to a model and not a lock, so look at `.charmer/answers.json` if it matters.
+
+They work together. Claude or Codex can write the code while Skydive reads you the window, because all of them use the same checks and the same answers.
+
+What was tested: Codex 0.180.0 and Claude Code 2.1.358 install the plugin and connect to all 11 tools, and Codex's own server runs one. The window was used from screenshots and clicks alone. **It hasn't been tried in Skydive itself yet.** If you try it, please tell us how it goes.
 
 ## Catch an edit that weakens a contract
 
@@ -101,6 +134,9 @@ npm link
 
 | Command | What you get |
 |---|---|
+| `charmer live [FOLDER]` | The live window |
+| `charmer next FILE [NAME]` | The one thing to do next |
+| `charmer setup [APP]` | How to connect `codex`, `claude` or `skydive`. `--run` does it |
 | `charmer audit FILE [NAME]` | Broken inputs, loose contracts and loop invariants, for a file or one function |
 | `charmer contract FILE [NAME]` | What each contract allows, with a second answer or a proof that there is none |
 | `charmer diff --base REF` | Contracts that an edit weakened. `charmer diff OLD NEW` compares two files |
@@ -111,7 +147,7 @@ npm link
 | `charmer check -- COMMAND` | Runs your build and explains it if it fails |
 | `charmer learn [TOPIC]` | Short lessons |
 | `charmer new DIR` | A small crate to start from |
-| `charmer mcp` | The same tools for Claude |
+| `charmer mcp` | The same tools over MCP, for Codex, Claude and others |
 
 `audit`, `hunt` and `diff` exit with 1 if they find something, so they work in CI. `--json` gives the data.
 
@@ -125,7 +161,7 @@ export ANTT=$PWD/target/release/antt
 
 It needs about 9 GB of memory. `charmer prove` prints a slower build that gets by on 5 if you have less. Everything else works without it.
 
-**With Claude:** run `claude mcp add charmer -- charmer mcp`, and copy `skill/charmer` into `~/.claude/skills/`. Claude can then check that a claim is true before it tries to prove it.
+**With any other MCP client:** the command is `charmer mcp`. The skill is in `skills/charmer`.
 
 **In a browser:** `npm run web` writes a static site to `dist/`. The code that people type stays on their machine.
 
@@ -195,6 +231,7 @@ The Rattle community has built a lot in a short time. Charmer is for one gap, an
 
 ## Limits
 
+- **The window can't tell who pressed a button.** An agent that ignores its instructions could answer for you.
 - **EXACT isn't "right".** It means that the contract allows one answer. A person still has to say that it's the answer they want.
 - **EXACT? and SAFE? aren't proofs.** The question mark means that the search found nothing, and AnTT wasn't there or didn't find a proof.
 

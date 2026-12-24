@@ -4,6 +4,11 @@ import { diagnose, render } from '../src/diagnostics.js'; import { explain } fro
 import { audit, report } from '../src/engine/index.js'; import { crateOf } from '../src/crate.js';
 const HELP = `charmer: a buddy for the Rattle language
 
+  charmer live [FOLDER]         a small window beside your editor. It checks on every save and
+                                shows one thing at a time, with buttons that you, Skydive or
+                                Claude in Chrome can press
+  charmer next FILE.rt [NAME]   the one thing to do next
+  charmer setup [APP]           connect Charmer to codex, claude or skydive
   charmer audit FILE.rt [NAME]  run the code, hunt for inputs that break it, score its
                                 contracts and work out loop invariants
   charmer hunt FILE.rt [NAME]   only the hunt, with a trace of each failure
@@ -20,24 +25,34 @@ const HELP = `charmer: a buddy for the Rattle language
   charmer check -- COMMAND...   run your build, and explain it if it fails
   charmer learn [TOPIC]         short lessons: ${Object.keys(TOPICS).join(', ')}
   charmer new DIR               start a small crate with a contract and a proof
-  charmer mcp                   serve the same tools to Claude over MCP
+  charmer mcp                   serve the same tools over MCP, for Codex, Claude and others
 
-  --json    machine-readable output, for audit, hunt, contract, diff, prove, explain and why
+  --json    machine-readable output, for next, audit, hunt, contract, diff, prove, explain and why
   --seed N  try different inputs
   --short   leave out the "why" lines
 
+  --port N, --no-open   for live
+
 Examples:
+  charmer live examples/bank
   charmer audit examples/bank/src/lib.rt
   bazel build //my:crate 2>&1 | charmer why
   charmer check -- bazel run //my:crate.dev`;
 const argv = process.argv.slice(2); const split = argv.indexOf('--'); const own = split < 0 ? argv : argv.slice(0, split);
 const si = own.indexOf('--seed'); const seed = si < 0 ? undefined : +own.splice(si, 2)[1];
 const take = n => { const i = own.indexOf(n); if (i < 0) return undefined; const v = own.splice(i, 2)[1]; if (!v) { console.error(`${n} needs a path`); process.exit(2); } return v; }; const anttAt = take('--antt'), outDir = take('--out'), baseRef = take('--base');
-const json = own.includes('--json'), short = own.includes('--short'); const [cmd, ...rest] = own.filter(a => a !== '--json' && a !== '--short');
+const portAt = take('--port'); const json = own.includes('--json'), noOpen = own.includes('--no-open'), doIt = own.includes('--run'), short = own.includes('--short'); const [cmd, ...rest] = own.filter(a => a !== '--json' && !['--short', '--no-open', '--run'].includes(a));
 const fail = (s, code = 2) => { console.error(s); process.exit(code); };
 const read = f => { try { return fs.readFileSync(f, 'utf8'); } catch (e) { fail(f === 0 ? 'Nothing was piped in.' : `can't read ${f}: ${e.code}`); } };
 const plain = list => list.map(({ rule, goals, ...d }) => ({ ...d, rule: rule && { id: rule.id, title: rule.title, why: rule.why, fix: rule.fix, see: rule.see, rust: rule.rust }, goals: goals.map(g => ({ name: g.name, line: g.line, claim: g.claim, title: g.about?.title, fix: g.about?.fix })) }));
 switch (cmd) {
+  case 'live': {
+    const { Live, serveLive, openPage } = await import('../src/live.js'); const port = portAt === undefined ? 4747 : +portAt; if (!Number.isInteger(port) || port < 0 || port > 65535) fail('--port takes a number up to 65535'); let live; try { live = new Live(rest[0] ?? '.'); } catch (e) { fail(e.code === 'ENOENT' ? `There is no ${rest[0]}` : e.message); }
+    const url = await serveLive(live, port).catch(e => fail(`Can't open the window: ${e.message}`)); console.log(`Charmer is watching ${live.dir}\n${url}\n\nKeep that page beside your editor. Ctrl+C stops it.`); if (!noOpen) openPage(url); const stop = () => { live.close(); process.exit(0); }; process.on('SIGINT', stop); process.on('SIGTERM', stop); break; }
+  case 'next': {
+    if (!rest[0]) fail('Which file? For example: charmer next src/lib.rt'); read(rest[0]); const { steps, answers, render: say } = await import('../src/next.js'); const c = crateOf(rest[0]); let base; if (baseRef) { try { base = (await import('../src/git.js')).before(rest[0], baseRef); } catch (e) { fail(e.message); } }
+    let r; try { r = steps(c.files, c.main, { crate: c.crate, answers: answers(c.root), only: rest[1], seed, show: rest[0], base }); } catch (e) { fail(e.message, 3); } if (rest[1] && !r.rows.length) fail(`No function called ${rest[1]} in ${rest[0]}.`); console.log(json ? JSON.stringify(r, null, 2) : say(r)); process.exitCode = r.cards.length ? 1 : 0; break; }
+  case 'setup': { const { setup } = await import('../src/setup.js'); try { process.exitCode = setup(rest[0], doIt); } catch (e) { fail(e.message); } break; }
   case 'audit': case 'hunt': {
     if (!rest[0]) fail(`Which file? For example: charmer ${cmd} src/lib.rt`); if (seed !== undefined && !Number.isFinite(seed)) fail('--seed takes a number'); read(rest[0]); const c = crateOf(rest[0]); const a = audit(c.files, c.main, { only: rest[1], crate: c.crate, seed, shallow: cmd === 'hunt' });
     if (rest[1] && !a.functions.length) fail(`No function called ${rest[1]} in ${rest[0]}.`); if (cmd === 'hunt') for (const f of a.functions) { delete f.contract; delete f.loops; }
