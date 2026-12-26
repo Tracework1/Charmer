@@ -107,7 +107,7 @@ test('a hash inside the command is part of the command, not a comment', () => {
 
 test('a screen that answers differently each run is broken before anything else is read', () => {
   const d = sandbox(); try {
-    fs.writeFileSync(path.join(d, 'v.sh'), `${POS.map(x => `echo ${x}`).join('\n')}\nawk 'BEGIN{srand(); print "p" int(rand()*400+200)}'\n`);
+    fs.writeFileSync(path.join(d, 'v.sh'), `${POS.map(x => `echo ${x}`).join('\n')}\nc=$(cat n 2>/dev/null || echo 0); c=$((c+1)); echo $c > n; echo p$((200+c))\n`);
     const r = run(parse(SPEC.replace('run       sh v.sh', 'run       sh v.sh\n  runs      3')), d);
     assert.equal(r.status, 'broken'); assert.equal(r.findings[0].kind, 'not-deterministic');
   } finally { wipe(d); }
