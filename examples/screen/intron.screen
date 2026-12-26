@@ -1,0 +1,9 @@
+screen "toy intron, threshold screen" {
+  run       sh cut.sh
+  space     space.txt
+  catches   confirmed.txt
+  rejects   negatives.txt
+  runs      2
+  requires  { catches >= 20 }
+  ensures   { enrichment >= 15 }
+}

@@ -49,7 +49,7 @@ test('clauses read aloud', () => {
 
 test('MCP: handshake, list, call and errors', () => {
   assert.equal(handle({ id: 1, method: 'initialize', params: { protocolVersion: '2025-06-18' } }).result.serverInfo.name, 'charmer'); assert.equal(handle({ method: 'notifications/initialized' }), null);
-  assert.equal(handle({ id: 2, method: 'tools/list' }).result.tools.length, 11);
+  assert.equal(handle({ id: 2, method: 'tools/list' }).result.tools.length, 13);
   assert.match(handle({ id: 3, method: 'tools/call', params: { name: 'rattle_explain_errors', arguments: { output: read('leaks.stderr') } } }).result.content[0].text, /linear/);
   assert.ok(handle({ id: 4, method: 'tools/call', params: { name: 'rattle_explain_code', arguments: {} } }).result.isError); assert.ok(handle({ id: 5, method: 'tools/call', params: { name: 'toString' } }).error);
 });

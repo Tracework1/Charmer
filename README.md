@@ -1,6 +1,8 @@
 # Charmer
 
-**A proof shows that your code keeps its contract. Charmer shows what the contract lets through.**
+**A proof shows that something keeps its guarantee. Charmer shows what the guarantee lets through.**
+
+It does that for two kinds of thing: a Rattle contract, and an analysis pipeline. They are the same problem. Something states what it promises, the promise is weaker than it reads, and an edit weakens it further without anyone noticing.
 
 [Rattle](https://github.com/anthropics/rattle) is Anthropic's Rust-like language where code ships with its proof. That moves the review from the code to the contract, and a contract is easy to get wrong. This one is proved, and it reads well:
 
@@ -57,7 +59,7 @@ Both plugins bring the same tools and skill. The agent edits, calls `rattle_next
 
 They work together. Claude or Codex can write the code while Skydive reads you the window, because all of them use the same checks and the same answers.
 
-What was tested: Codex 0.180.0 and Claude Code 2.1.358 install the plugin and connect to all 11 tools, and Codex's own server runs one. The window was used from screenshots and clicks alone. **It hasn't been tried in Skydive itself yet.** If you try it, please tell us how it goes.
+What was tested: Codex 0.180.0 and Claude Code 2.1.358 install the plugin and connect to all 13 tools, and Codex's own server runs one. The window was used from screenshots and clicks alone. **It hasn't been tried in Skydive itself yet.** If you try it, please tell us how it goes.
 
 ## Catch an edit that weakens a contract
 
@@ -84,6 +86,58 @@ In a GitHub workflow:
     fetch-depth: 0
 - uses: Tracework1/Charmer@main
 ```
+
+## Check a screen, not just a contract
+
+An analysis pipeline makes a promise too. A variant screen says it finds the pathogenic ones. A detector says it catches the bad input. The promise is rarely written down, so nothing checks it, and the way these fail is not by crashing. They quietly start catching less, or they start flagging so much that catching everything means nothing.
+
+Write the promise down in a `.screen` file:
+
+```
+screen "deep intronic hotspots" {
+  run       python3 screen.py --gene ABCA4
+  space     data/positions.txt     # everything it could have flagged
+  catches   data/confirmed.txt     # what a wet lab says is real
+  rejects   data/negatives.txt     # what a wet lab says is not
+  runs      2
+  requires  { catches >= 10 }
+  ensures   { recall == 1.0 }
+  ensures   { enrichment >= 20 }
+}
+```
+
+```sh
+charmer screen abca4.screen --save base.json   # keep this run
+# ... change the pipeline ...
+charmer screen abca4.screen --against base.json
+```
+
+```
+CHANGED? deep intronic hotspots
+          It catches less: 7 of the confirmed, was 10. On this few cases that could be chance
+          (p=0.250), so it is a warning and not a verdict. Dropped: p8, p9, p10
+          It flags less: 20 candidates, was 50.
+          It catches less, but flags less, so neither is simply better. A person has to choose.
+```
+
+Four things it does that a test suite does not:
+
+- **It will not call a trade an improvement.** Catching less while flagging less is the oldest way to make a screen look better. Charmer names it `CHANGED` and refuses to rank it.
+- **It counts.** Ten confirmed cases cannot tell a real drop from noise, so a change in what gets caught goes through an exact McNemar test before it is called a change, and `?` marks a verdict the evidence cannot settle. Flagged size is observed whole, so a difference there is a fact and is never hedged.
+- **It knows that catching everything can be worthless.** A screen that flags half the intron catches every known variant and tells you nothing. That is `LOOSE`, and it is reported even though nothing failed.
+- **It refuses to answer on too little.** `requires { catches >= 10 }` means no verdict below ten confirmed cases. Judging a screen on four is how a bad screen gets believed.
+
+It also reads `10 of 10` honestly. On ten confirmed cases that is recall somewhere above 72%, not 100%, and the output says so.
+
+## Ask whether it exists before you build it
+
+```sh
+charmer prior "a numpy port of SpliceAI with no TensorFlow"
+```
+
+Asks GitHub, PyPI and the published literature at once, and ranks what comes back by the distinctive words rather than the ordinary ones. A source it cannot reach is reported as a gap, never counted as nothing found, and finding nothing is reported as weak evidence rather than a clear road.
+
+This is the cheapest check there is and the one most often skipped, because a model that half recognises a field is confident in it. As an MCP tool it is the one an agent should call before writing anything new.
 
 ## What else it does
 
@@ -140,6 +194,8 @@ npm link
 | `charmer audit FILE [NAME]` | Broken inputs, loose contracts and loop invariants, for a file or one function |
 | `charmer contract FILE [NAME]` | What each contract allows, with a second answer or a proof that there is none |
 | `charmer diff --base REF` | Contracts that an edit weakened. `charmer diff OLD NEW` compares two files |
+| `charmer screen FILE.screen` | What a pipeline still catches, and how much it flags to do it. `--save` keeps a run, `--against` compares with one |
+| `charmer prior "WHAT"` | Whether the thing you are about to build already exists |
 | `charmer hunt FILE [NAME]` | Only the hunt, with a step by step trace of each failure |
 | `charmer prove FILE [NAME]` | The proof, written by Charmer and checked by AnTT |
 | `charmer why [LOG]` | Compiler errors explained, from a file or a pipe |
@@ -149,7 +205,7 @@ npm link
 | `charmer new DIR` | A small crate to start from |
 | `charmer mcp` | The same tools over MCP, for Codex, Claude and others |
 
-`audit`, `hunt` and `diff` exit with 1 if they find something, so they work in CI. `--json` gives the data.
+`audit`, `hunt`, `diff`, `screen` and `prior` exit with 1 if they find something, so they work in CI. `--json` gives the data.
 
 **For `prove`**, build AnTT once, on Linux with Rust installed:
 
@@ -230,6 +286,9 @@ The Rattle community has built a lot in a short time. Charmer is for one gap, an
 - [rattle-assure](https://github.com/EuanSmith2/rattle-assure) and [rattle-guard](https://github.com/Krshs90/rattle-guard) scan for axioms, `unproved` code and other shortcuts, which Charmer doesn't look for.
 
 ## Limits
+
+A screen's verdict is only as good as its confirmed cases. `TIGHT` means it caught the handful of things known to be real, not that it catches what is real. Published predictors routinely score confirmed pathogenic variants as no impact, so a screen can pass here and still be wrong in the ways that matter most; the confidence interval and the `requires` floor are there to keep that visible rather than to fix it. `charmer prior` searches four places in the words you give it, so it misses anything filed under other words, and a quiet verdict from it is not a clear road.
+
 
 - **The window can't tell who pressed a button.** An agent that ignores its instructions could answer for you.
 - **EXACT isn't "right".** It means that the contract allows one answer. A person still has to say that it's the answer they want.

@@ -1,6 +1,6 @@
 {
   "name": "charmer",
-  "version": "0.5.0",
+  "version": "0.6.0",
   "description": "Checks Rattle code while an agent writes it. Finds inputs that break it, contracts that allow a wrong answer, and edits that weaken a promise.",
   "author": {
     "name": "Tracework1",

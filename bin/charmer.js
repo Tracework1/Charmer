@@ -17,6 +17,12 @@ const HELP = `charmer: a buddy for the Rattle language
                                 accept, or a proof that it accepts only one
   charmer diff OLD NEW          what an edit did to the contracts, by meaning and not by text
   charmer diff --base REF       the same for a git branch. Exits with 1 if one got weaker
+  charmer screen FILE.screen    run an analysis pipeline against its contract: does it still catch
+                                what is known to be real, and how much does it flag to do it
+                                --save FILE keeps this run, --against FILE compares with a kept one
+  charmer prior "WHAT YOU ARE ABOUT TO BUILD"
+                                asks GitHub, PyPI and the literature whether it already exists,
+                                before you write it
   charmer prove FILE.rt [NAME]  write the proof, and have Anthropic's proof checker (antt)
                                 check it. --antt PATH says where that is, and --out DIR
                                 keeps the proof
@@ -40,7 +46,7 @@ Examples:
   charmer check -- bazel run //my:crate.dev`;
 const argv = process.argv.slice(2); const split = argv.indexOf('--'); const own = split < 0 ? argv : argv.slice(0, split);
 const si = own.indexOf('--seed'); const seed = si < 0 ? undefined : +own.splice(si, 2)[1];
-const take = n => { const i = own.indexOf(n); if (i < 0) return undefined; const v = own.splice(i, 2)[1]; if (!v) { console.error(`${n} needs a path`); process.exit(2); } return v; }; const anttAt = take('--antt'), outDir = take('--out'), baseRef = take('--base');
+const take = n => { const i = own.indexOf(n); if (i < 0) return undefined; const v = own.splice(i, 2)[1]; if (!v) { console.error(`${n} needs a path`); process.exit(2); } return v; }; const anttAt = take('--antt'), outDir = take('--out'), baseRef = take('--base'), against = take('--against'), saveAt = take('--save');
 const portAt = take('--port'); const json = own.includes('--json'), noOpen = own.includes('--no-open'), doIt = own.includes('--run'), short = own.includes('--short'); const [cmd, ...rest] = own.filter(a => a !== '--json' && !['--short', '--no-open', '--run'].includes(a));
 const fail = (s, code = 2) => { console.error(s); process.exit(code); };
 const read = f => { try { return fs.readFileSync(f, 'utf8'); } catch (e) { fail(f === 0 ? 'Nothing was piped in.' : `can't read ${f}: ${e.code}`); } };
@@ -63,6 +69,26 @@ switch (cmd) {
     let jobs; try { if (baseRef) { const { changes } = await import('../src/git.js'); jobs = changes(baseRef); } else { if (rest.length !== 2) fail('Compare what? For example: charmer diff --base main, or charmer diff old/src/lib.rt new/src/lib.rt'); rest.forEach(read); const a = crateOf(rest[0]), b = crateOf(rest[1]); const files = { ...a.files }; if (a.main !== b.main) { files[b.main] = files[a.main]; delete files[a.main]; } jobs = [{ file: rest[1], main: b.main, before: files, after: b.files }]; } } catch (e) { fail(e.message); }
     const all = jobs.map(j => { try { if (!j.after) return { file: j.file, functions: [{ name: 'the whole file', line: null, status: 'gone', findings: [], had: 1 }], same: 0, body: 0 }; return { file: j.file, ...diff(j.before ?? { [j.main]: '' }, j.after, j.main, { antt, seed }) }; } catch (e) { return { file: j.file, functions: [{ name: 'the whole file', line: null, status: 'unknown', findings: [], why: e.message }], same: 0, body: 0 }; } });
     console.log(json ? JSON.stringify(all, null, 2) : all.length ? all.map(d => `${d.file}\n\n${renderDiff(d, { antt })}`).join('\n\n') : 'No Rattle contracts or specs changed.'); process.exitCode = all.some(d => d.functions.some(hurts)) ? 1 : 0; break; }
+  case 'screen': {
+    if (!rest[0]) fail('Which screen? For example: charmer screen screens/abca4.screen');
+    const path = await import('node:path'); const { parse } = await import('../src/guard/spec.js'); const { run } = await import('../src/guard/run.js');
+    const { compare } = await import('../src/guard/compare.js'); const { renderReview, renderDiff } = await import('../src/guard/render.js');
+    const text = read(rest[0]); const root = path.dirname(path.resolve(rest[0]));
+    let spec; try { spec = parse(text, rest[0]); } catch (e) { fail(`${rest[0]}, ${e.message}`); }
+    let r; try { r = run(spec, root); } catch (e) { fail(e.message, 3); }
+    if (saveAt) fs.writeFileSync(saveAt, JSON.stringify({ spec: spec.name, at: new Date().toISOString(), run: r }, null, 2));
+    if (!against) { console.log(json ? JSON.stringify(r, null, 2) : renderReview(r, { long: !short })); process.exitCode = ['broken', 'empty', 'not-enough'].includes(r.status) ? 1 : 0; break; }
+    let was; try { was = JSON.parse(read(against)).run; } catch (e) { fail(`can't read the kept run at ${against}: ${e.message}`); }
+    if (!was?.size || !was?.at?.flagged) fail(`${against} is not a kept run. Make one with: charmer screen ${rest[0]} --save ${against}`);
+    if (was.status === 'not-enough' || r.status === 'not-enough') fail('One of the two runs had too little evidence for a verdict, so there is nothing to compare.');
+    const d = compare(was, r); const { hurts } = await import('../src/guard/compare.js');
+    console.log(json ? JSON.stringify({ now: r, diff: d }, null, 2) : `${renderDiff(d, spec.name)}\n\n${renderReview(r, { long: !short })}`);
+    process.exitCode = hurts(d) || ['broken', 'empty'].includes(r.status) ? 1 : 0; break; }
+  case 'prior': {
+    const q = rest.join(' ').trim(); if (!q) fail('What are you about to build? For example: charmer prior "a numpy port of SpliceAI"');
+    const { prior, render: say } = await import('../src/guard/prior.js'); let p;
+    try { p = await prior(q); } catch (e) { fail(e.message, 3); }
+    console.log(json ? JSON.stringify(p, null, 2) : say(p)); process.exitCode = p.verdict === 'taken' ? 1 : 0; break; }
   case 'prove': {
     if (!rest[0]) fail('Which file? For example: charmer prove src/lib.rt'); read(rest[0]); const { prove, findAntt, render: say, HOW } = await import('../src/prover.js'); const antt = findAntt(anttAt); if (antt.why) fail(`${antt.why}.\n\n${HOW}`); const c = crateOf(rest[0]); let r; try { r = prove(c.files, c.main, antt, { only: rest[1], seed }); } catch (e) { fail(e.message, 3); }
     if (rest[1] && !r.functions.length) fail(`No function called ${rest[1]} in ${rest[0]}.`); if (outDir) { const path = await import('node:path'); for (const [f, t] of Object.entries(r.files)) { const to = path.join(outDir, f); fs.mkdirSync(path.dirname(to), { recursive: true }); fs.writeFileSync(to, t); } fs.writeFileSync(path.join(outDir, 'antt-project.json'), JSON.stringify({ name: 'charmer', mounts: { std: antt.lib, native: path.join(antt.lib, 'native') }, 'native-extensions': ['nat'] }, null, 2) + '\n'); }
