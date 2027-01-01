@@ -1,0 +1,47 @@
+#![dialect(Rust)]
+//! A pool pays its holders pro rata. Burning `burn` of `supply` shares takes
+//! that share of `cash`, rounded down, and never more than `cap`.
+//! Instruction 0 takes the four numbers as little-endian u64s. The holder signs.
+//!
+//!   charmer bytes examples/solana/payout.rt
+
+// What one exit pays. The contract says it all: never more than the share,
+// never more than the cap, never less than it could be, never more than is there.
+fn payout(burn: u64, supply: u64, cash: u64, cap: u64) -> u64
+    requires has_shares { supply > 0 }
+    requires owns_them { burn <= supply }
+    ensures pro_rata { result * supply <= burn * cash }
+    ensures capped { result <= cap }
+    ensures not_short { result == cap || (result + 1) * supply > burn * cash }
+    ensures solvent { result <= cash }
+{
+    let exact = (burn as u128 * cash as u128 + supply as u128 - 1) / supply as u128;
+    if exact > cap as u128 {
+        cap
+    } else {
+        exact as u64
+    }
+}
+
+#[accounts]
+struct Exit {
+    #[signer]
+    holder: Account,
+}
+
+#[error]
+enum ExitError {
+    /// The pool has no shares, or the holder asks to burn more than exist.
+    BadShares,
+}
+
+#[instruction(0)]
+fn quote(a: &Exit, burn: u64, supply: u64, cash: u64, cap: u64) -> u64 {
+    // The compiler does not keep `requires`, so the caller checks it.
+    if supply == 0 || burn > supply {
+        return ExitError::BadShares;
+    }
+    let pays = payout(burn, supply, cash, cap);
+    sol::log_u64(pays, cash - pays, burn, supply, 0);
+    0
+}

@@ -23,6 +23,15 @@ const HELP = `charmer: a buddy for the Rattle language
   charmer solana FILE            a Rattle file on its way to Solana (what its contract lets through,
                                 since the compiler sets contracts aside), or an Anchor .rs file
                                 (patterns that have cost people money)
+  charmer bytes FILE.rt         hold the contracts against the compiled Solana program itself. Runs
+                                the sBPF bytes in Charmer's own machine: does every ensures hold for
+                                what they return, would the contract notice one wrong instruction,
+                                and does the shipped build match the plain one at the entrypoint
+                                --so FILE.so is the file you will deploy, --plain an unoptimised one
+  charmer sealed PROGRAM        is the program on chain the file that was checked (--elf FILE.so),
+                                and can anyone still replace it
+  charmer svm FILE.so           what a program file is: version, syscalls, whether a loader takes it.
+                                --asm lists its instructions
   charmer token MINT            what a Solana token's own rules still let its makers do:
                                 mint more, freeze accounts, take fees. "charmer" names Charmer's
   charmer holder WALLET [MINT]  how much of a token a wallet holds (Charmer's by default)
@@ -52,7 +61,7 @@ Examples:
   charmer check -- bazel run //my:crate.dev`;
 const argv = process.argv.slice(2); const split = argv.indexOf('--'); const own = split < 0 ? argv : argv.slice(0, split);
 const si = own.indexOf('--seed'); const seed = si < 0 ? undefined : +own.splice(si, 2)[1];
-const take = n => { const i = own.indexOf(n); if (i < 0) return undefined; const v = own.splice(i, 2)[1]; if (!v) { console.error(`${n} needs a path`); process.exit(2); } return v; }; const anttAt = take('--antt'), outDir = take('--out'), baseRef = take('--base'), against = take('--against'), saveAt = take('--save');
+const take = n => { const i = own.indexOf(n); if (i < 0) return undefined; const v = own.splice(i, 2)[1]; if (!v) { console.error(`${n} needs a path`); process.exit(2); } return v; }; const anttAt = take('--antt'), outDir = take('--out'), baseRef = take('--base'), against = take('--against'), soAt = take('--so'), plainAt = take('--plain'), rattlecAt = take('--rattlec'), elfAt = take('--elf'), saveAt = take('--save');
 const portAt = take('--port'); const json = own.includes('--json'), noOpen = own.includes('--no-open'), doIt = own.includes('--run'), short = own.includes('--short'); const [cmd, ...rest] = own.filter(a => a !== '--json' && !['--short', '--no-open', '--run'].includes(a));
 const fail = (s, code = 2) => { console.error(s); process.exit(code); };
 const read = f => { try { return fs.readFileSync(f, 'utf8'); } catch (e) { fail(f === 0 ? 'Nothing was piped in.' : `can't read ${f}: ${e.code}`); } };
@@ -90,6 +99,32 @@ switch (cmd) {
     const d = compare(was, r); const { hurts } = await import('../src/guard/compare.js');
     console.log(json ? JSON.stringify({ now: r, diff: d }, null, 2) : `${renderDiff(d, spec.name)}\n\n${renderReview(r, { long: !short })}`);
     process.exitCode = hurts(d) || ['broken', 'empty'].includes(r.status) ? 1 : 0; break; }
+  case 'bytes': {
+    if (!rest[0]) fail('Which file? For example: charmer bytes src/lib.rt');
+    const B = await import('../src/svm/bytes.js'); const source = read(rest[0]); let g;
+    try {
+      const given = soAt ? fs.readFileSync(soAt) : null, rc = B.findRattlec(rattlecAt);
+      if (rc) { const b = B.build(rest[0], rc); g = { source, shipped: b.shipped, plain: b.plain, idl: b.idl, given }; }
+      else if (given) { const j = `${soAt}.json`, alt = soAt.replace(/\.so$/, '.json'); g = { source, shipped: given, plain: plainAt ? fs.readFileSync(plainAt) : null, idl: [j, alt].filter(f => fs.existsSync(f)).map(f => JSON.parse(fs.readFileSync(f, 'utf8')))[0] ?? null }; }
+      else fail(B.HOW, 3);
+    } catch (e) { fail(e.message, 3); }
+    let r; try { r = B.check(g, { seed, only: rest[1] }); } catch (e) { fail(e.message, 3); }
+    console.log(json ? JSON.stringify(r, (k, v) => (typeof v === 'bigint' ? String(v) : v), 2) : B.render(r, rest[0], { short })); process.exitCode = r.ok ? 0 : 1; break; }
+  case 'svm': {
+    if (!rest[0]) fail('Which program file? For example: charmer svm target/deploy/program.so');
+    const { readElf } = await import('../src/svm/elf.js'); const I = await import('../src/svm/isa.js'); let e; try { e = readElf(fs.readFileSync(rest[0])); } catch (x) { fail(x.message, 3); }
+    const code = I.decodeAll(e.text), bad = e.version === 3 ? I.verify(code) : [], sys = [...new Set(code.filter(i => i.k === 'syscall').map(i => I.SYSCALLS.get(i.hash) ?? `0x${i.hash.toString(16)}`))].sort();
+    if (json) { console.log(JSON.stringify({ bytes: e.size, version: e.version, instructions: code.length, entry: e.entry, functions: e.functions, syscalls: sys, refused: bad, notes: e.notes }, null, 2)); process.exitCode = bad.length ? 1 : 0; break; }
+    console.log(`${rest[0]}: ${e.size.toLocaleString('en-US')} bytes, sBPF v${e.version}, ${code.length.toLocaleString('en-US')} instructions, ${e.rodata.length.toLocaleString('en-US')} bytes of read-only data`); for (const n of e.notes) console.log(`  note: ${n}`);
+    console.log(`  starts at instruction ${e.entry}${e.functions.length ? `, names ${e.functions.length} functions` : ', names no functions'}`); console.log(sys.length ? `  asks the runtime for: ${sys.join(', ')}` : '  makes no syscalls');
+    if (sys.some(x => /invoke_signed/.test(x))) console.log('  it calls other programs, so what it does depends on them too');
+    if (e.version !== 3) console.log('  Charmer checks and runs sBPF v3 only, so this file is listed and not judged.'); else console.log(bad.length ? `\nREFUSED  a loader would not take it:\n${bad.slice(0, 12).map(b => `  instruction ${b.pc}: ${b.why}`).join('\n')}` : '\nWELL FORMED  every instruction is one sBPF v3 knows, every jump and call lands on an instruction, and the code cannot run off its end.');
+    if (own.includes('--asm')) { console.log(''); code.forEach((i, pc) => { const f = e.functions.find(g => g.pc === pc); if (f) console.log(`\n${f.name}:`); console.log(`  ${String(pc).padStart(5)}  ${I.show(i)}`); }); }
+    process.exitCode = bad.length ? 1 : 0; break; }
+  case 'sealed': {
+    if (!rest[0]) fail('Which program? Give its address: charmer sealed PROGRAM_ADDRESS --elf program.so');
+    const S = await import('../src/solana/sealed.js'); let r; try { r = await S.sealed(rest[0], { elf: elfAt ? fs.readFileSync(elfAt) : null }); } catch (e) { fail(e.message, /not a Solana address/.test(e.message) ? 2 : 3); }
+    console.log(json ? JSON.stringify(r, null, 2) : S.render(r)); process.exitCode = r.status === 'sealed' ? 0 : 1; break; }
   case 'token': {
     if (!rest[0]) fail('Which token? Give its mint address, or: charmer token charmer');
     const { token, render: say } = await import('../src/solana/token.js'); let r;

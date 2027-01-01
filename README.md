@@ -59,7 +59,7 @@ Both plugins bring the same tools and skill. The agent edits, calls `rattle_next
 
 They work together. Claude or Codex can write the code while Skydive reads you the window, because all of them use the same checks and the same answers.
 
-What was tested: Codex 0.180.0 and Claude Code 2.1.358 install the plugin and connect to all 15 tools, and Codex's own server runs one. The window was used from screenshots and clicks alone. **It hasn't been tried in Skydive itself yet.** If you try it, please tell us how it goes.
+What was tested: Codex 0.180.0 and Claude Code 2.1.358 install the plugin and connect to all 17 tools, and Codex's own server runs one. The window was used from screenshots and clicks alone. **It hasn't been tried in Skydive itself yet.** If you try it, please tell us how it goes.
 
 ## Catch an edit that weakens a contract
 
@@ -131,7 +131,57 @@ It also reads `10 of 10` honestly. On ten confirmed cases that is recall somewhe
 
 ## On Solana
 
-Three checks, for the three ways Charmer meets Solana.
+Five checks, from the source down to the address.
+
+### The bytes are the contract
+
+Solana does not run your source. It runs a file of sBPF instructions, and every tool above that file is a promise about something else. A compiler from Rattle to Solana reads your contracts and sets them aside. A solver that proves them proves the source: rattlec's own notes say a source proof does not verify the emitted bytecode or deployment. Anatoly Yakovenko's [svm-antt](https://github.com/aeyakovenko/svm-antt) closes that gap with a machine-checked compiler, and its README is exact about what is still taken on trust: the model of the sBPF machine, checked by differential tests.
+
+`charmer bytes` is the cheap end of the same idea. It carries its own sBPF v3 machine, written against the solana-sbpf rules and read against `svm-antt`'s `Isa.antt`, and it holds the Rattle contract against the compiled file itself.
+
+```sh
+charmer bytes examples/solana/payout.rt
+```
+
+```
+examples/solana/payout.rt: 6,512 bytes of sBPF v3, 621 instructions
+
+HOLDS    payout  line 10  every ensures held on the bytes, for 3,816 inputs (plain build)
+         wrong bytes: of 9 one-instruction changes that alter what it does, the contract catches 7, 2 crash
+         outside its requires nothing is promised: payout(65536, 0, 3, 100) stops (it called abort). Every caller has to check first, because the compiler doesn't.
+
+SAME     the shipped build and the plain build agree on 3,000 transactions through the entrypoint
+         reached 67% of the shipped instructions. Outcomes: ok 1,196, InstructionDataLength 704, BadShares 650, MissingSignature 290, NotEnoughAccounts 160
+```
+
+It asks three things of the bytes.
+
+1. **Does every `ensures` hold for what the bytes return?** Each function with a contract is called at its own address in the program file, with the edges of its types, the file's constants and their neighbours, and random values, kept to what `requires` allows. Contract arithmetic is mathematical, so a wrapped result cannot pass as a true one. A failure comes back as the smallest call that shows it: `payout(1, 2, 1, 1) returns 1`.
+2. **Would the contract notice wrong bytes?** Charmer changes one instruction at a time (a `jgt` into a `jge`, an `add` into a `sub`, a constant by one) and runs the function again. A change the contract catches is a change it pins down. A change that alters the answer and still passes is an answer the contract does not care about, and it is listed with the call that shows it. On rattlec's own AMM example this reports that `k_never_falls` would accept a program charging a different fee, which is true: that clause is about safety and says nothing of the fee.
+3. **Is the optimised build the same program?** Small functions are folded into their callers when a program is built to ship, so the contract is checked on a plain build, and then both builds are driven through the real entrypoint with the same transactions: every instruction the program declares, arguments at their edges, accounts with the wrong owner, a missing signature, no write access, short data, a repeat of another account. Outcome, log and accounts afterwards must match. New inputs are kept when they reach code no earlier input reached, and the share of instructions reached is printed, so a quiet result shows how much it covers.
+
+With [rattlec](https://github.com/RattleSolana/rattlec) on your path or in `RATTLEC`, Charmer compiles the source both ways itself, and `--so program.so` then also checks that the file you are about to deploy is byte for byte what the source compiles to. Without it, give both files: `--so program.so --plain program-noopt.so`.
+
+### Sealed
+
+A verdict about a program is a verdict about one file. On Solana an upgradeable program belongs to whoever holds its upgrade authority, and that key can replace every byte in one transaction.
+
+```sh
+charmer sealed <PROGRAM ADDRESS> --elf program.so
+```
+
+`SEALED` means the program on chain is byte for byte the file that was checked and nobody can change it. `OPEN` names the key that can. `DIFFERS` gives the byte where they part ways. It also reads the deployed code and lists what it asks the runtime for, so a program that calls other programs says so.
+
+### What a program file is
+
+```sh
+charmer svm program.so --asm
+```
+
+The sBPF version, the functions it names, its syscalls, and whether a loader would take it: every byte an instruction, every jump and call landing on one, no `lddw` split in two, no running off the end.
+
+### The source, and the token
+
 
 **A Rattle program bound for Solana.** Compilers from Rattle to Solana bytecode read your contracts and then set them aside. So on chain, nothing holds the program to its contract, and what the contract lets through is what ships.
 
@@ -239,6 +289,9 @@ npm link
 | `charmer contract FILE [NAME]` | What each contract allows, with a second answer or a proof that there is none |
 | `charmer diff --base REF` | Contracts that an edit weakened. `charmer diff OLD NEW` compares two files |
 | `charmer screen FILE.screen` | What a pipeline still catches, and how much it flags to do it. `--save` keeps a run, `--against` compares with one |
+| `charmer bytes FILE.rt` | Hold the contracts against the compiled Solana program: what the bytes return, what the contract would miss, shipped build against plain |
+| `charmer sealed PROGRAM` | Whether the program on chain is the file that was checked, and who can still replace it |
+| `charmer svm FILE.so` | What a program file is, and whether a loader would take it |
 | `charmer solana FILE` | A Rattle file bound for Solana, or an Anchor `.rs` file: what is left unchecked |
 | `charmer token MINT` | What a Solana token's rules still let its makers do. `charmer holder WALLET` shows a holding |
 | `charmer prior "WHAT"` | Whether the thing you are about to build already exists |
@@ -332,6 +385,8 @@ The Rattle community has built a lot in a short time. Charmer is for one gap, an
 - [rattle-assure](https://github.com/EuanSmith2/rattle-assure) and [rattle-guard](https://github.com/Krshs90/rattle-guard) scan for axioms, `unproved` code and other shortcuts, which Charmer doesn't look for.
 
 ## Limits
+
+`charmer bytes` runs a program; it proves nothing. Every ensures holding on a few thousand inputs is not every input, and a function is called with whole numbers in registers, so functions that take accounts, slices or more than five words are reported as not judged. Its machine plays logging, memory copies and abort. A program that reaches a call into another program, an address derivation or a sysvar stops there, and the report says where. It treats the whole input as readable and writable, which the real loader does not. The two builds are compared in the same machine, so a mistake in Charmer's reading of an instruction would hide in both; the machine's own tests pin each rule to `svm-antt`'s model, but it has not been run against Agave or LiteSVM. `charmer sealed` reads the upgradeable loader and the two fixed loaders, not loader v4, and has been tested against a stand-in node only.
 
 `charmer solana` on an Anchor file is five patterns matched against the source. It finds those five and nothing else, and a quiet result is not an audit. `charmer token` reads what a mint's rules allow today. It cannot tell a pool from a person among the largest holders, and it knows nothing about liquidity, price or intent.
 
