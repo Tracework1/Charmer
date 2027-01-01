@@ -59,7 +59,7 @@ Both plugins bring the same tools and skill. The agent edits, calls `rattle_next
 
 They work together. Claude or Codex can write the code while Skydive reads you the window, because all of them use the same checks and the same answers.
 
-What was tested: Codex 0.180.0 and Claude Code 2.1.358 install the plugin and connect to all 13 tools, and Codex's own server runs one. The window was used from screenshots and clicks alone. **It hasn't been tried in Skydive itself yet.** If you try it, please tell us how it goes.
+What was tested: Codex 0.180.0 and Claude Code 2.1.358 install the plugin and connect to all 15 tools, and Codex's own server runs one. The window was used from screenshots and clicks alone. **It hasn't been tried in Skydive itself yet.** If you try it, please tell us how it goes.
 
 ## Catch an edit that weakens a contract
 
@@ -129,6 +129,50 @@ Four things it does that a test suite does not:
 
 It also reads `10 of 10` honestly. On ten confirmed cases that is recall somewhere above 72%, not 100%, and the output says so.
 
+## On Solana
+
+Three checks, for the three ways Charmer meets Solana.
+
+**A Rattle program bound for Solana.** Compilers from Rattle to Solana bytecode read your contracts and then set them aside. So on chain, nothing holds the program to its contract, and what the contract lets through is what ships.
+
+```sh
+charmer solana src/lib.rt
+```
+
+Reviews every contract in the file the usual way, then names anything outside the subset those compilers list.
+
+**An Anchor program in Rust.** Five patterns that have cost people money: an account Anchor checks nothing about, `init_if_needed`, `remaining_accounts`, plain arithmetic on a balance, and a raw `invoke`. Each comes with its line.
+
+```sh
+charmer solana programs/vault/src/lib.rs
+```
+
+**A token.** A token makes a promise too: the supply is what it says, and what you hold stays yours to move. Whether that holds is written in the mint.
+
+```sh
+charmer token <MINT ADDRESS>
+```
+
+```
+LOOSE   <mint>
+          More can be minted. <address> holds the mint authority, so the supply is not fixed.
+          Accounts can be frozen. <address> holds the freeze authority and can stop a holder from moving theirs.
+```
+
+`EXACT` means nobody can mint more, nobody can freeze an account, and no Token-2022 extension lets anyone take a fee or move your tokens. It reads rules off the chain. It says nothing about price, and it is not advice to buy or sell anything.
+
+The public Solana node is rate limited. Set `CHARMER_RPC` to your own node if it refuses.
+
+### The CHARMER token
+
+Someone in the community launched a token named after this project:
+
+```
+Hd8tEA6exR8qDbVqvKWELvNTr15pUMVBpXQHoe3ypump
+```
+
+This project did not create it, does not control it and makes no promise about it. Charmer is Apache 2.0 and every feature is free for everyone, holder or not. What Charmer does with the token is check it like any other: `charmer token charmer` reads its rules off the chain, and `charmer holder <WALLET>` shows how much of it a wallet holds.
+
 ## Ask whether it exists before you build it
 
 ```sh
@@ -195,6 +239,8 @@ npm link
 | `charmer contract FILE [NAME]` | What each contract allows, with a second answer or a proof that there is none |
 | `charmer diff --base REF` | Contracts that an edit weakened. `charmer diff OLD NEW` compares two files |
 | `charmer screen FILE.screen` | What a pipeline still catches, and how much it flags to do it. `--save` keeps a run, `--against` compares with one |
+| `charmer solana FILE` | A Rattle file bound for Solana, or an Anchor `.rs` file: what is left unchecked |
+| `charmer token MINT` | What a Solana token's rules still let its makers do. `charmer holder WALLET` shows a holding |
 | `charmer prior "WHAT"` | Whether the thing you are about to build already exists |
 | `charmer hunt FILE [NAME]` | Only the hunt, with a step by step trace of each failure |
 | `charmer prove FILE [NAME]` | The proof, written by Charmer and checked by AnTT |
@@ -205,7 +251,7 @@ npm link
 | `charmer new DIR` | A small crate to start from |
 | `charmer mcp` | The same tools over MCP, for Codex, Claude and others |
 
-`audit`, `hunt`, `diff`, `screen` and `prior` exit with 1 if they find something, so they work in CI. `--json` gives the data.
+`audit`, `hunt`, `diff`, `screen`, `solana`, `token` and `prior` exit with 1 if they find something, so they work in CI. `--json` gives the data.
 
 **For `prove`**, build AnTT once, on Linux with Rust installed:
 
@@ -286,6 +332,8 @@ The Rattle community has built a lot in a short time. Charmer is for one gap, an
 - [rattle-assure](https://github.com/EuanSmith2/rattle-assure) and [rattle-guard](https://github.com/Krshs90/rattle-guard) scan for axioms, `unproved` code and other shortcuts, which Charmer doesn't look for.
 
 ## Limits
+
+`charmer solana` on an Anchor file is five patterns matched against the source. It finds those five and nothing else, and a quiet result is not an audit. `charmer token` reads what a mint's rules allow today. It cannot tell a pool from a person among the largest holders, and it knows nothing about liquidity, price or intent.
 
 A screen's verdict is only as good as its confirmed cases. `TIGHT` means it caught the handful of things known to be real, not that it catches what is real. Published predictors routinely score confirmed pathogenic variants as no impact, so a screen can pass here and still be wrong in the ways that matter most; the confidence interval and the `requires` floor are there to keep that visible rather than to fix it. `charmer prior` searches four places in the words you give it, so it misses anything filed under other words, and a quiet verdict from it is not a clear road.
 

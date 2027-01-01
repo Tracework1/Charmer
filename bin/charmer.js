@@ -20,6 +20,12 @@ const HELP = `charmer: a buddy for the Rattle language
   charmer screen FILE.screen    run an analysis pipeline against its contract: does it still catch
                                 what is known to be real, and how much does it flag to do it
                                 --save FILE keeps this run, --against FILE compares with a kept one
+  charmer solana FILE            a Rattle file on its way to Solana (what its contract lets through,
+                                since the compiler sets contracts aside), or an Anchor .rs file
+                                (patterns that have cost people money)
+  charmer token MINT            what a Solana token's own rules still let its makers do:
+                                mint more, freeze accounts, take fees. "charmer" names Charmer's
+  charmer holder WALLET [MINT]  how much of a token a wallet holds (Charmer's by default)
   charmer prior "WHAT YOU ARE ABOUT TO BUILD"
                                 asks GitHub, PyPI and the literature whether it already exists,
                                 before you write it
@@ -84,6 +90,24 @@ switch (cmd) {
     const d = compare(was, r); const { hurts } = await import('../src/guard/compare.js');
     console.log(json ? JSON.stringify({ now: r, diff: d }, null, 2) : `${renderDiff(d, spec.name)}\n\n${renderReview(r, { long: !short })}`);
     process.exitCode = hurts(d) || ['broken', 'empty'].includes(r.status) ? 1 : 0; break; }
+  case 'token': {
+    if (!rest[0]) fail('Which token? Give its mint address, or: charmer token charmer');
+    const { token, render: say } = await import('../src/solana/token.js'); let r;
+    try { r = await token(rest[0]); } catch (e) { fail(e.message, /not a Solana address/.test(e.message) ? 2 : 3); }
+    console.log(json ? JSON.stringify(r, null, 2) : say(r)); process.exitCode = r.status === 'loose' ? 1 : 0; break; }
+  case 'holder': {
+    if (!rest[0]) fail('Which wallet? For example: charmer holder YOUR_WALLET_ADDRESS');
+    const { holding, renderHolding } = await import('../src/solana/token.js'); let h;
+    try { h = await holding(rest[0], rest[1]); } catch (e) { fail(e.message, /not a Solana address/.test(e.message) ? 2 : 3); }
+    console.log(json ? JSON.stringify(h, null, 2) : renderHolding(h)); break; }
+  case 'solana': {
+    if (!rest[0]) fail('Which file? For example: charmer solana src/lib.rt, or charmer solana programs/vault/src/lib.rs');
+    const src = read(rest[0]); const P = await import('../src/solana/program.js');
+    if (/\.rs$/.test(rest[0]) && /anchor_lang|solana_program|#\[program\]/.test(src)) { const r = P.anchor(src); console.log(json ? JSON.stringify(r, null, 2) : P.renderAnchor(r, rest[0])); process.exitCode = r.findings.length ? 1 : 0; break; }
+    const { review, renderReview } = await import('../src/contract.js'); const c = crateOf(rest[0]); let rv; try { rv = review(c.files, c.main, { seed }); } catch (e) { fail(e.message, 3); }
+    const r = P.rattleOnSolana(src);
+    console.log(json ? JSON.stringify({ contract: rv, solana: r }, null, 2) : `${renderReview(rv, { short })}\n\n${P.renderRattle(r, rest[0])}`);
+    process.exitCode = rv.some(x => ['broken', 'empty', 'loose'].includes(x.status)) ? 1 : 0; break; }
   case 'prior': {
     const q = rest.join(' ').trim(); if (!q) fail('What are you about to build? For example: charmer prior "a numpy port of SpliceAI"');
     const { prior, render: say } = await import('../src/guard/prior.js'); let p;
