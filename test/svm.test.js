@@ -182,3 +182,30 @@ test('the commands: exit codes, and help names them', () => {
   const j = JSON.parse(go('bytes', FX + 'payout.rt', '--so', FX + 'payout.so', '--plain', FX + 'payout.plain.so', '--json').stdout); assert.equal(j.ok, true); assert.equal(j.functions[0].status, 'holds');
   assert.equal(go('sealed', 'nope').status, 2); const h = go('help').stdout; for (const c of ['charmer bytes', 'charmer sealed', 'charmer svm']) assert.ok(h.includes(c), c);
 });
+
+// ---- reach: the bytes as a value of svm-antt's machine
+import { module_, toIsa, check as reachCheck, render as renderReach } from '../src/svm/reach.js'; import { findAntt } from '../src/prover.js';
+test('reach: every instruction has its place in svm-antt\'s Insn', () => {
+  const t = (b, next) => toIsa(decode(b), next && decode(next));
+  assert.equal(t(ins(0x07, 1, 0, 0, 8)), 'alu64 aadd 1 (imm 8)'); assert.equal(t(ins(0xbf, 0, 1)), 'alu64 amov 0 (reg 1)'); assert.equal(t(ins(0x17, 0, 0, 0, -1)), 'alu64 asub 0 (imm 4294967295)', 'an immediate is its 32-bit pattern');
+  assert.equal(t(ins(0x64, 2, 0, 0, 3)), 'alu32 alsh 2 (imm 3)'); assert.equal(t(ins(0x7f, 2, 3)), 'alu64 ashr 2 (reg 3)'); assert.equal(t(ins(0xc7, 2, 0, 0, 1)), 'alu64 asar 2 (imm 1)');
+  const [lo, hi] = lddw(2, 0xffffffffffffffffn); assert.equal(t(lo, hi), 'lddw 2 18446744073709551615', 'lddw carries the whole value'); assert.equal(t(hi), 'lddw2 4294967295');
+  assert.equal(t(ins(0x79, 0, 10, -8)), 'ldx 8 0 10 65528', 'an offset is its 16-bit pattern'); assert.equal(t(ins(0x7b, 10, 3, -16)), 'stx 8 10 3 65520'); assert.equal(t(ins(0x62, 10, 0, -8, 1234)), 'st 4 10 65528 1234');
+  assert.equal(t(ins(0x55, 1, 0, -3, 0)), 'jmp jne 1 (imm 0) 65533'); assert.equal(t(ins(0x1e, 1, 2, 1)), 'jmp32 jeq 1 (reg 2) 1'); assert.equal(t(ins(0x05, 0, 0, 4)), 'ja 4');
+  assert.equal(t(ins(0x85, 0, 1, 0, 2)), 'call 2'); assert.equal(t(ins(0x85, 0, 0, 0, murmur3('abort') | 0)), `syscall ${0xb6fc1a11}`); assert.equal(t(EXIT), 'exit');
+});
+
+test('reach: the module states each run as a theorem about the machine', () => {
+  const m = module_({ source: fx('payout.rt').toString(), plain: fx('payout.plain.so') }, { per: 4 });
+  assert.equal(m.instructions, 1981); assert.ok(m.cases.length >= 3 && m.cases.length <= 5); assert.deepEqual(m.left, []); assert.ok(m.cases.every(c => c.fn === 'payout' && !c.breaks && c.steps > 50));
+  assert.match(m.text, /from svm\.sBPF\.Isa use Insn, reg, imm/); assert.match(m.text, /\nabbrev body : List Insn\nbody = \[ /); const c = m.cases[0], p = new Program(readElf(fx('payout.plain.so'))).at('payout');
+  assert.match(m.text, new RegExp(`\\n${c.name} : outcome \\(run \\(cfg \\(lddw 1 \\d+ ∷ lddw2 \\d+ ∷ .*call ${1 + p} ∷ exit ∷ body\\)\\) \\d+ \\(start \\[\\]\\)\\) ≡ \\(halted, ${c.gives}\\)\\nunfolding run .*\\n${c.name} = refl\\n`));
+  const w = module_({ source: fx('payout_up.rt').toString(), plain: fx('payout_up.plain.so') }); assert.ok(w.cases.some(x => x.breaks === 'pro_rata'), 'a run that breaks the contract is stated as what the bytes really return');
+  assert.deepEqual(module_({ source: fx('payout.rt').toString(), plain: fx('payout.so') }).left.map(l => l.fn), ['payout'], 'the shipped build has no payout to call'); assert.match(renderReach(m, null, 'p.rt'), /WRITTEN {2}payout/);
+});
+
+const ANTT = findAntt(), SVM = process.env.SVM_ANTT;
+test('reach: AnTT\'s kernel runs the bytes on svm-antt\'s machine and agrees, and refuses a wrong answer', { skip: ANTT.why || !SVM ? 'needs antt (ANTT) and svm-antt (SVM_ANTT)' : false }, () => {
+  const m = module_({ source: fx('payout.rt').toString(), plain: fx('payout.plain.so') }, { per: 4 }); const v = reachCheck(m, ANTT, SVM); assert.equal(v.ok, true, v.said); assert.equal(v.admitted, m.cases.length); assert.match(renderReach(m, v, 'p.rt'), /REACHED {2}payout/);
+  const c = m.cases[1], bad = { ...m, text: m.text.replace(new RegExp(`(${c.name} : outcome .*≡ \\(halted, )(\\d+)\\)`), (a, b, n) => `${b}${BigInt(n) + 1n})`) }; const r = reachCheck(bad, ANTT, SVM); assert.equal(r.ok, false); assert.deepEqual(r.rejected, [c.name]); assert.match(renderReach(bad, r, 'p.rt'), /REFUSED {2}payout {2}AnTT does not agree on 1 of/);
+});

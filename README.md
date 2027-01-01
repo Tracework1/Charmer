@@ -59,7 +59,7 @@ Both plugins bring the same tools and skill. The agent edits, calls `rattle_next
 
 They work together. Claude or Codex can write the code while Skydive reads you the window, because all of them use the same checks and the same answers.
 
-What was tested: Codex 0.180.0 and Claude Code 2.1.358 install the plugin and connect to all 17 tools, and Codex's own server runs one. The window was used from screenshots and clicks alone. **It hasn't been tried in Skydive itself yet.** If you try it, please tell us how it goes.
+What was tested: Codex 0.180.0 and Claude Code 2.1.358 install the plugin and connect to all 18 tools, and Codex's own server runs one. The window was used from screenshots and clicks alone. **It hasn't been tried in Skydive itself yet.** If you try it, please tell us how it goes.
 
 ## Catch an edit that weakens a contract
 
@@ -161,6 +161,27 @@ It asks three things of the bytes.
 3. **Is the optimised build the same program?** Small functions are folded into their callers when a program is built to ship, so the contract is checked on a plain build, and then both builds are driven through the real entrypoint with the same transactions: every instruction the program declares, arguments at their edges, accounts with the wrong owner, a missing signature, no write access, short data, a repeat of another account. Outcome, log and accounts afterwards must match. New inputs are kept when they reach code no earlier input reached, and the share of instructions reached is printed, so a quiet result shows how much it covers.
 
 With [rattlec](https://github.com/RattleSolana/rattlec) on your path or in `RATTLEC`, Charmer compiles the source both ways itself, and `--so program.so` then also checks that the file you are about to deploy is byte for byte what the source compiles to. Without it, give both files: `--so program.so --plain program-noopt.so`.
+
+### Reaching SBF
+
+The README of Anatoly Yakovenko's Percolator port to AnTT says of its own theorems that nothing there reaches SBF, and names what would: an sBPF machine in AnTT, and the deployed bytes run on it. He then wrote that machine, in [svm-antt](https://github.com/aeyakovenko/svm-antt). `charmer reach` takes a Rattle program all the way to it.
+
+```sh
+charmer reach examples/solana/payout.rt --svm ../svm-antt
+```
+
+```
+examples/solana/payout.rt: 1,981 instruction slots written as a value of svm-antt's machine, 8 runs stated as theorems
+
+REACHED  payout  8 of 8 runs: AnTT's kernel ran the bytes on svm-antt's machine and got what Charmer's machine got
+         payout(65535, 4294967297, 18446744073709551614, 4294967295) = 4294967295, in 213 machine steps
+```
+
+The compiled program is written out, instruction for instruction, as a value of `svm.sBPF.Isa.Insn`. Each contract function is called through a four-line stub that loads its arguments and calls its address, and each run becomes a theorem of the form `outcome (run (cfg code) n (start [])) ≡ (halted, r0)`, closed by `refl`. So it is AnTT's kernel, running the machine the Solana proofs already trust, that says what those bytes compute. Charmer only says what it expects, and a wrong expectation is refused: change one result by one and that theorem, and only that one, is rejected.
+
+This does two jobs. It is a Rattle-language program, compiled by rattlec, running on the proved machine model, which is the step that README says was missing. And it is a check of Charmer's own machine against an independent one, by a referee that neither of them wrote.
+
+It needs `antt` and a checkout of svm-antt. `--out DIR` keeps the module so it can go into a proof library as fixtures.
 
 ### Sealed
 
@@ -290,6 +311,7 @@ npm link
 | `charmer diff --base REF` | Contracts that an edit weakened. `charmer diff OLD NEW` compares two files |
 | `charmer screen FILE.screen` | What a pipeline still catches, and how much it flags to do it. `--save` keeps a run, `--against` compares with one |
 | `charmer bytes FILE.rt` | Hold the contracts against the compiled Solana program: what the bytes return, what the contract would miss, shipped build against plain |
+| `charmer reach FILE.rt` | Run the compiled bytes on svm-antt's sBPF machine inside AnTT, one kernel-checked theorem per run |
 | `charmer sealed PROGRAM` | Whether the program on chain is the file that was checked, and who can still replace it |
 | `charmer svm FILE.so` | What a program file is, and whether a loader would take it |
 | `charmer solana FILE` | A Rattle file bound for Solana, or an Anchor `.rs` file: what is left unchecked |
@@ -386,7 +408,7 @@ The Rattle community has built a lot in a short time. Charmer is for one gap, an
 
 ## Limits
 
-`charmer bytes` runs a program; it proves nothing. Every ensures holding on a few thousand inputs is not every input, and a function is called with whole numbers in registers, so functions that take accounts, slices or more than five words are reported as not judged. Its machine plays logging, memory copies and abort. A program that reaches a call into another program, an address derivation or a sysvar stops there, and the report says where. It treats the whole input as readable and writable, which the real loader does not. The two builds are compared in the same machine, so a mistake in Charmer's reading of an instruction would hide in both; the machine's own tests pin each rule to `svm-antt`'s model, but it has not been run against Agave or LiteSVM. `charmer sealed` reads the upgradeable loader and the two fixed loaders, not loader v4, and has been tested against a stand-in node only.
+`charmer bytes` runs a program; it proves nothing. Every ensures holding on a few thousand inputs is not every input, and a function is called with whole numbers in registers, so functions that take accounts, slices or more than five words are reported as not judged. Its machine plays logging, memory copies and abort. A program that reaches a call into another program, an address derivation or a sysvar stops there, and the report says where. It treats the whole input as readable and writable, which the real loader does not. The two builds are compared in the same machine, so a mistake in Charmer's reading of an instruction would hide in both; the machine's own tests pin each rule to `svm-antt`'s model, and `charmer reach` has AnTT's kernel run real programs on `svm-antt`'s machine and agree with it run by run, but neither has been run against Agave or LiteSVM. `charmer reach` proves single runs, by `refl`: it says nothing about inputs it did not run, it covers functions that take whole numbers and make no syscall, and the theorem for every input is still to be stated and proved. `charmer sealed` reads the upgradeable loader and the two fixed loaders, not loader v4, and has been tested against a stand-in node only.
 
 `charmer solana` on an Anchor file is five patterns matched against the source. It finds those five and nothing else, and a quiet result is not an audit. `charmer token` reads what a mint's rules allow today. It cannot tell a pool from a person among the largest holders, and it knows nothing about liquidity, price or intent.
 

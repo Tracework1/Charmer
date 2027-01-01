@@ -41,6 +41,7 @@ function mutants(code, from, to) {
     if (!i.reg && ((i.k === 'alu64' || i.k === 'alu32') && ['add', 'sub', 'mov', 'mul', 'div', 'mod', 'lsh', 'rsh'].includes(i.op) || i.k === 'jmp' || i.k === 'jmp32') && i.imm < 0x7fffffff) out.push({ pc, now: { ...i, imm: i.imm + 1 } });
   } return out;
 }
+export { inputs, allowed, broken, words, resultOf, call as showCall };
 /** Checks one contract against the function's bytes. */
 export function checkFunction(prog, f, consts, o = {}) {
   const out = { name: f.name, line: f.line, status: 'blind', runs: 0, found: [], aborts: null, outside: null, blind: [], wrong: null }; const r = rng(o.seed);

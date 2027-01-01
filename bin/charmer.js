@@ -28,6 +28,9 @@ const HELP = `charmer: a buddy for the Rattle language
                                 what they return, would the contract notice one wrong instruction,
                                 and does the shipped build match the plain one at the entrypoint
                                 --so FILE.so is the file you will deploy, --plain an unoptimised one
+  charmer reach FILE.rt         take the compiled bytes to the machine the Solana proofs trust: writes
+                                them as a value of svm-antt's sBPF model and has AnTT's kernel run it.
+                                --svm DIR is your svm-antt checkout, --out DIR keeps the AnTT module
   charmer sealed PROGRAM        is the program on chain the file that was checked (--elf FILE.so),
                                 and can anyone still replace it
   charmer svm FILE.so           what a program file is: version, syscalls, whether a loader takes it.
@@ -61,7 +64,7 @@ Examples:
   charmer check -- bazel run //my:crate.dev`;
 const argv = process.argv.slice(2); const split = argv.indexOf('--'); const own = split < 0 ? argv : argv.slice(0, split);
 const si = own.indexOf('--seed'); const seed = si < 0 ? undefined : +own.splice(si, 2)[1];
-const take = n => { const i = own.indexOf(n); if (i < 0) return undefined; const v = own.splice(i, 2)[1]; if (!v) { console.error(`${n} needs a path`); process.exit(2); } return v; }; const anttAt = take('--antt'), outDir = take('--out'), baseRef = take('--base'), against = take('--against'), soAt = take('--so'), plainAt = take('--plain'), rattlecAt = take('--rattlec'), elfAt = take('--elf'), saveAt = take('--save');
+const take = n => { const i = own.indexOf(n); if (i < 0) return undefined; const v = own.splice(i, 2)[1]; if (!v) { console.error(`${n} needs a path`); process.exit(2); } return v; }; const anttAt = take('--antt'), outDir = take('--out'), baseRef = take('--base'), against = take('--against'), soAt = take('--so'), plainAt = take('--plain'), rattlecAt = take('--rattlec'), elfAt = take('--elf'), svmAt = take('--svm'), saveAt = take('--save');
 const portAt = take('--port'); const json = own.includes('--json'), noOpen = own.includes('--no-open'), doIt = own.includes('--run'), short = own.includes('--short'); const [cmd, ...rest] = own.filter(a => a !== '--json' && !['--short', '--no-open', '--run'].includes(a));
 const fail = (s, code = 2) => { console.error(s); process.exit(code); };
 const read = f => { try { return fs.readFileSync(f, 'utf8'); } catch (e) { fail(f === 0 ? 'Nothing was piped in.' : `can't read ${f}: ${e.code}`); } };
@@ -110,6 +113,15 @@ switch (cmd) {
     } catch (e) { fail(e.message, 3); }
     let r; try { r = B.check(g, { seed, only: rest[1] }); } catch (e) { fail(e.message, 3); }
     console.log(json ? JSON.stringify(r, (k, v) => (typeof v === 'bigint' ? String(v) : v), 2) : B.render(r, rest[0], { short })); process.exitCode = r.ok ? 0 : 1; break; }
+  case 'reach': {
+    if (!rest[0]) fail('Which file? For example: charmer reach src/lib.rt');
+    const R = await import('../src/svm/reach.js'), B = await import('../src/svm/bytes.js'), { findAntt } = await import('../src/prover.js'); const source = read(rest[0]); let m, v = null;
+    try { const rc = B.findRattlec(rattlecAt), plain = plainAt ? fs.readFileSync(plainAt) : rc ? B.build(rest[0], rc).plain : null; if (!plain) fail(B.HOW.replace('charmer bytes needs a compiled program', 'charmer reach needs the program compiled without the optimiser (--plain FILE.so)'), 3); m = R.module_({ source, plain }, { seed }); } catch (e) { fail(e.message, 3); }
+    if (!m.cases.length) { console.log(R.render(m, null, rest[0])); process.exitCode = 3; break; }
+    const antt = findAntt(anttAt), svm = svmAt ?? process.env.SVM_ANTT;
+    if (antt.why || !svm) { if (outDir) { fs.mkdirSync(`${outDir}/src`, { recursive: true }); fs.writeFileSync(`${outDir}/src/Reach.antt`, m.text); fs.writeFileSync(`${outDir}/src/Lib.antt`, 'pub mod Reach\n'); console.log(R.render(m, null, rest[0])); console.log(`\nWrote ${outDir}/src/Reach.antt. It needs a project file that mounts std, native and svm.`); process.exitCode = 0; break; } fail(R.HOW, 3); }
+    try { v = R.check(m, antt, svm, { out: outDir }); } catch (e) { fail(e.message, 3); }
+    console.log(json ? JSON.stringify({ ok: v.ok, cases: m.cases, rejected: v.rejected, left: m.left, seconds: v.seconds }, null, 2) : R.render(m, v, rest[0])); process.exitCode = v.ok ? 0 : 1; break; }
   case 'svm': {
     if (!rest[0]) fail('Which program file? For example: charmer svm target/deploy/program.so');
     const { readElf } = await import('../src/svm/elf.js'); const I = await import('../src/svm/isa.js'); let e; try { e = readElf(fs.readFileSync(rest[0])); } catch (x) { fail(x.message, 3); }

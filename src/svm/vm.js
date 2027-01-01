@@ -21,7 +21,7 @@ export function run(prog, o = {}) {
   const rd = (a, w) => { const x = region(a, w, false); if (!x) return null; const [m, f] = x; return w === 8 ? m.readBigUInt64LE(f) : BigInt(w === 4 ? m.readUInt32LE(f) : w === 2 ? m.readUInt16LE(f) : m[f]); };
   const wr = (a, w, v) => { const x = region(a, w, true); if (!x) return false; const [m, f] = x; if (w === 8) m.writeBigUInt64LE(v & M, f); else if (w === 4) m.writeUInt32LE(Number(v & M32), f); else if (w === 2) m.writeUInt16LE(Number(v & 0xffffn), f); else m[f] = Number(v & 0xffn); return true; };
   const bytes = (a, len, write) => { const x = region(a, Number(len), write); return x ? x[0].subarray(x[1], x[1] + Number(len)) : null; };
-  const done = (status, why) => ({ status, why: why ?? null, r0: reg[0], r1: reg[1], steps, logs, input, pc, pcs: seen });
+  let sys = 0; const done = (status, why) => ({ status, why: why ?? null, r0: reg[0], r1: reg[1], steps, logs, input, pc, pcs: seen, syscalls: sys });
   for (;;) {
     if (steps >= budget) return done('budget', `it had not finished after ${budget} instructions`); if (pc < 0 || pc >= n) return done('fault', 'it ran outside the code');
     const i = swap?.get(pc) ?? code[pc]; steps++; if (seen) seen[pc] = 1;
@@ -37,7 +37,7 @@ export function run(prog, o = {}) {
       case 'call': case 'callx': { const t = i.k === 'call' ? pc + 1 + i.imm : Number(((reg[i.dst] - (1n << 32n)) & M) / 8n); if (t < 0 || t >= n) return done('fault', 'it called outside the code'); if (frames.length + 1 >= DEPTH) return done('fault', 'its calls went 64 deep'); frames.push([reg[6], reg[7], reg[8], reg[9], reg[10], pc + 1]); reg[10] = (reg[10] + FRAME) & M; pc = t; break; }
       case 'exit': { const f = frames.pop(); if (!f) return done('exit'); [reg[6], reg[7], reg[8], reg[9], reg[10], pc] = f; break; }
       case 'syscall': {
-        const name = SYSCALLS.get(i.hash), [, a, b, c, d, e] = reg;
+        sys++; const name = SYSCALLS.get(i.hash), [, a, b, c, d, e] = reg;
         if (name === 'abort') return done('abort', 'it called abort'); if (name === 'sol_panic_') return done('abort', 'it panicked');
         if (name === 'sol_log_') { const s = bytes(a, b); if (!s) return done('fault', 'it logged bytes that are not mapped'); logs.push(s.toString('utf8')); reg[0] = 0n; }
         else if (name === 'sol_log_64_') { logs.push([a, b, c, d, e].join(' ')); reg[0] = 0n; }
