@@ -183,6 +183,26 @@ This does two jobs. It is a Rattle-language program, compiled by rattlec, runnin
 
 It needs `antt` and a checkout of svm-antt. `--out DIR` keeps the module so it can go into a proof library as fixtures.
 
+### The duel
+
+Every proof about a Solana program in svm-antt rests on one file taken on trust: its model of the sBPF machine. Its README says so, and says how that trust is earned, by differential tests against the real VM. Proofs get stacked on that model. `charmer duel` goes after the model itself.
+
+```sh
+charmer duel --programs 1000 --svm ../svm-antt
+```
+
+```
+3,800 random sBPF programs, 97,053 machine steps, run on both machines. 2,262 ended, 1,538 faulted.
+
+AGREED   on all 3,800: the same end, the same r0, in the same number of steps. AnTT's kernel checked each one.
+```
+
+Charmer has a second sBPF machine, written apart from that model. The duel makes random programs aimed at the places where two readings of one machine come apart: shifts past the register width, 32-bit results and their sign extension, division and remainder by zero, signed and unsigned compares in 64 and 32 bits, loads and stores at the edges of the stack, the heap and the input, calls by offset and by register, and running out of call depth. Each program runs on Charmer's machine, and the result is put to AnTT's kernel as a theorem about svm-antt's machine: it ends this way, with this in `r0`, after exactly this many steps. The kernel agrees or it does not.
+
+A disagreement is a bug in one of the two machines. Charmer cuts the program down to the instructions that matter, asks svm-antt's machine what it computes, and prints both answers side by side. Which machine is wrong is for a person to decide.
+
+Two runs of 3,800 programs with different seeds, 194,533 machine steps in all, found no disagreement. The duel itself is tested by planting a mistake: hand the other machine a logical shift where the program has an arithmetic one, and it is caught within a few hundred programs.
+
 ### Sealed
 
 A verdict about a program is a verdict about one file. On Solana an upgradeable program belongs to whoever holds its upgrade authority, and that key can replace every byte in one transaction.
@@ -312,6 +332,7 @@ npm link
 | `charmer screen FILE.screen` | What a pipeline still catches, and how much it flags to do it. `--save` keeps a run, `--against` compares with one |
 | `charmer bytes FILE.rt` | Hold the contracts against the compiled Solana program: what the bytes return, what the contract would miss, shipped build against plain |
 | `charmer reach FILE.rt` | Run the compiled bytes on svm-antt's sBPF machine inside AnTT, one kernel-checked theorem per run |
+| `charmer duel` | Random sBPF programs on Charmer's machine and on svm-antt's, with AnTT's kernel as referee |
 | `charmer sealed PROGRAM` | Whether the program on chain is the file that was checked, and who can still replace it |
 | `charmer svm FILE.so` | What a program file is, and whether a loader would take it |
 | `charmer solana FILE` | A Rattle file bound for Solana, or an Anchor `.rs` file: what is left unchecked |
@@ -408,7 +429,7 @@ The Rattle community has built a lot in a short time. Charmer is for one gap, an
 
 ## Limits
 
-`charmer bytes` runs a program; it proves nothing. Every ensures holding on a few thousand inputs is not every input, and a function is called with whole numbers in registers, so functions that take accounts, slices or more than five words are reported as not judged. Its machine plays logging, memory copies and abort. A program that reaches a call into another program, an address derivation or a sysvar stops there, and the report says where. It treats the whole input as readable and writable, which the real loader does not. The two builds are compared in the same machine, so a mistake in Charmer's reading of an instruction would hide in both; the machine's own tests pin each rule to `svm-antt`'s model, and `charmer reach` has AnTT's kernel run real programs on `svm-antt`'s machine and agree with it run by run, but neither has been run against Agave or LiteSVM. `charmer reach` proves single runs, by `refl`: it says nothing about inputs it did not run, it covers functions that take whole numbers and make no syscall, and the theorem for every input is still to be stated and proved. `charmer sealed` reads the upgradeable loader and the two fixed loaders, not loader v4, and has been tested against a stand-in node only.
+`charmer bytes` runs a program; it proves nothing. Every ensures holding on a few thousand inputs is not every input, and a function is called with whole numbers in registers, so functions that take accounts, slices or more than five words are reported as not judged. Its machine plays logging, memory copies and abort. A program that reaches a call into another program, an address derivation or a sysvar stops there, and the report says where. It treats the whole input as readable and writable, which the real loader does not. The two builds are compared in the same machine, so a mistake in Charmer's reading of an instruction would hide in both; the machine's own tests pin each rule to `svm-antt`'s model, and `charmer reach` has AnTT's kernel run real programs on `svm-antt`'s machine and agree with it run by run, but neither has been run against Agave or LiteSVM. `charmer duel` is random testing. It found no disagreement in 7,600 programs, which is evidence and not a proof that the machines are the same: it only reaches what its generator happens to make, it skips programs too long for the kernel's step limit, and it plays no syscalls, so calls into the runtime and into other programs are outside it. `charmer reach` proves single runs, by `refl`: it says nothing about inputs it did not run, it covers functions that take whole numbers and make no syscall, and the theorem for every input is still to be stated and proved. `charmer sealed` reads the upgradeable loader and the two fixed loaders, not loader v4, and has been tested against a stand-in node only.
 
 `charmer solana` on an Anchor file is five patterns matched against the source. It finds those five and nothing else, and a quiet result is not an audit. `charmer token` reads what a mint's rules allow today. It cannot tell a pool from a person among the largest holders, and it knows nothing about liquidity, price or intent.
 

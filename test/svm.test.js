@@ -209,3 +209,24 @@ test('reach: AnTT\'s kernel runs the bytes on svm-antt\'s machine and agrees, an
   const m = module_({ source: fx('payout.rt').toString(), plain: fx('payout.plain.so') }, { per: 4 }); const v = reachCheck(m, ANTT, SVM); assert.equal(v.ok, true, v.said); assert.equal(v.admitted, m.cases.length); assert.match(renderReach(m, v, 'p.rt'), /REACHED {2}payout/);
   const c = m.cases[1], bad = { ...m, text: m.text.replace(new RegExp(`(${c.name} : outcome .*≡ \\(halted, )(\\d+)\\)`), (a, b, n) => `${b}${BigInt(n) + 1n})`) }; const r = reachCheck(bad, ANTT, SVM); assert.equal(r.ok, false); assert.deepEqual(r.rejected, [c.name]); assert.match(renderReach(bad, r, 'p.rt'), /REFUSED {2}payout {2}AnTT does not agree on 1 of/);
 });
+
+// ---- the duel: two machines, random programs, the kernel as referee
+import { program as duelProgram, mine as duelMine, isaCode, plant, duel, render as renderDuel, listing as duelListing } from '../src/svm/duel.js'; import { rng as seeded } from '../src/svm/bytes.js';
+test('duel: its programs are ones a loader would take, they end, and a seed gives the same ones again', () => {
+  const r = seeded(3), again = seeded(3); let ended = 0, faulted = 0, kinds = new Set();
+  for (let i = 0; i < 300; i++) { const g = duelProgram(r), h = duelProgram(again); assert.ok(g.bytes.equals(h.bytes), 'the same seed, the same program'); const code = decodeAll(g.bytes); assert.deepEqual(verify(code).filter(v => !/constant zero/.test(v.why)), [], duelListing(g)); for (const c of code) kinds.add(c.k === 'alu64' || c.k === 'alu32' ? `${c.k}:${c.op}` : c.k);
+    const m = duelMine(g); if (!m) continue; m.stat === 'halted' ? ended++ : faulted++; assert.ok(m.steps > 0 && m.steps <= 6000); }
+  assert.ok(ended > 100 && faulted > 30, `${ended} ended, ${faulted} faulted`); for (const k of ['alu64:arsh', 'alu32:arsh', 'alu32:add', 'alu64:div', 'alu32:mod', 'jmp', 'jmp32', 'ldx', 'stx', 'st', 'call', 'callx', 'lddw', 'ja']) assert.ok(kinds.has(k), `no ${k} among them`);
+});
+
+test('duel: the programs are sensitive. A wrong shift changes the answer of some of them', () => {
+  const r = seeded(5); let depends = 0;
+  for (let i = 0; i < 400; i++) { const g = duelProgram(r), b = Buffer.from(g.bytes), code = decodeAll(b); code.forEach((c, k) => { if (c.op === 'arsh') b[k * 8] = (b[k * 8] & 0x0f) | 0x70; }); const m = duelMine(g), w = duelMine({ bytes: b, input: g.input }); if (m && w && (m.r0 !== w.r0 || m.stat !== w.stat)) depends++; }
+  assert.ok(depends >= 5, `only ${depends} of 400 programs notice an arithmetic shift turned logical`);
+  const g = duelProgram(seeded(9)); plant(true); const wrong = isaCode(g.bytes); plant(false); assert.equal(wrong.includes(' asar '), false); assert.equal(isaCode(g.bytes).replace(/ asar /g, ' ashr '), wrong);
+});
+
+test('duel: the two machines agree, and a planted mistake is caught and shown', { skip: ANTT.why || !SVM ? 'needs antt (ANTT) and svm-antt (SVM_ANTT)' : false }, () => {
+  const fair = duel(ANTT, SVM, { programs: 100, seed: 2, batch: 50 }); assert.equal(fair.found.length, 0, renderDuel(fair)); assert.equal(fair.agreed, fair.programs); assert.match(renderDuel(fair), /AGREED {3}on all 100/);
+  const rigged = duel(ANTT, SVM, { programs: 600, seed: 5, batch: 50, plant: true, stop: 1, shrink: false }); assert.ok(rigged.found.length >= 1, 'a machine that shifts wrongly must lose somewhere'); const f = rigged.found[0]; assert.match(f.listing, /arsh/); assert.notEqual(`${f.charmer.stat} ${f.charmer.r0}`, `${f.svmAntt.stat} ${f.svmAntt.r0}`); assert.match(renderDuel(rigged), /DISAGREE/);
+});
