@@ -13,3 +13,4 @@ aeyakovenko/svm-antt (src/sBPF/Isa.antt, docs/sBPF.md) and the opcode table in R
 (compiler/src/sbpf.rs). No code is copied from either. Neither project made or endorses Charmer.
 - test/fixtures/svm/*.so and payout.json are examples/solana/payout.rt and a changed copy of it,
   compiled by rattlec 0.4.0 (Apache License 2.0).
+- test/fixtures/bio/*.so and bar.json are examples/bio/bar.rt, compiled by rattlec 0.4.0 (Apache License 2.0).

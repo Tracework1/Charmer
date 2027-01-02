@@ -34,6 +34,10 @@ const HELP = `charmer: a buddy for the Rattle language
   charmer duel                  set Charmer's sBPF machine against svm-antt's, the one the Solana proofs
                                 trust: random programs run on both, AnTT's kernel as referee.
                                 --programs N (1000), --seed N, --svm DIR
+  charmer prereg                write a pre-registered bar for a screen or a trial as a Rattle program
+                                for Solana: --recall 0.9 --stray 0.05 --confidence 95 --out DIR.
+                                Compiles it, checks its bytes, and prints the hash to publish
+  charmer verdict BAR.so        judge counts with a compiled bar: --hits --misses --strays --clean
   charmer sealed PROGRAM        is the program on chain the file that was checked (--elf FILE.so),
                                 and can anyone still replace it
   charmer svm FILE.so           what a program file is: version, syscalls, whether a loader takes it.
@@ -67,7 +71,7 @@ Examples:
   charmer check -- bazel run //my:crate.dev`;
 const argv = process.argv.slice(2); const split = argv.indexOf('--'); const own = split < 0 ? argv : argv.slice(0, split);
 const si = own.indexOf('--seed'); const seed = si < 0 ? undefined : +own.splice(si, 2)[1];
-const take = n => { const i = own.indexOf(n); if (i < 0) return undefined; const v = own.splice(i, 2)[1]; if (!v) { console.error(`${n} needs a path`); process.exit(2); } return v; }; const anttAt = take('--antt'), outDir = take('--out'), baseRef = take('--base'), against = take('--against'), soAt = take('--so'), plainAt = take('--plain'), rattlecAt = take('--rattlec'), elfAt = take('--elf'), svmAt = take('--svm'), programsN = take('--programs'), saveAt = take('--save');
+const take = n => { const i = own.indexOf(n); if (i < 0) return undefined; const v = own.splice(i, 2)[1]; if (!v) { console.error(`${n} needs a path`); process.exit(2); } return v; }; const anttAt = take('--antt'), outDir = take('--out'), baseRef = take('--base'), against = take('--against'), soAt = take('--so'), plainAt = take('--plain'), rattlecAt = take('--rattlec'), elfAt = take('--elf'), svmAt = take('--svm'), programsN = take('--programs'), recallAt = take('--recall'), strayAt = take('--stray'), confAt = take('--confidence'), nameAt = take('--name'), hitsN = take('--hits'), missesN = take('--misses'), straysN = take('--strays'), cleanN = take('--clean'), saveAt = take('--save');
 const portAt = take('--port'); const json = own.includes('--json'), noOpen = own.includes('--no-open'), doIt = own.includes('--run'), short = own.includes('--short'); const [cmd, ...rest] = own.filter(a => a !== '--json' && !['--short', '--no-open', '--run'].includes(a));
 const fail = (s, code = 2) => { console.error(s); process.exit(code); };
 const read = f => { try { return fs.readFileSync(f, 'utf8'); } catch (e) { fail(f === 0 ? 'Nothing was piped in.' : `can't read ${f}: ${e.code}`); } };
@@ -132,6 +136,21 @@ switch (cmd) {
     let r; try { r = D.duel(antt, svm, { programs: want, seed: seed ?? 1, onBatch: o => { if (!json && process.stderr.isTTY) process.stderr.write(`\r${o.programs} of ${want} judged, ${o.programs - o.agreed} disagreements `); } }); } catch (e) { fail(e.message, 3); }
     if (!json && process.stderr.isTTY) process.stderr.write('\r' + ' '.repeat(60) + '\r');
     console.log(json ? JSON.stringify(r, null, 2) : D.render(r)); process.exitCode = r.found.length ? 1 : 0; break; }
+  case 'prereg': {
+    const P = await import('../src/bio/prereg.js'), B = await import('../src/svm/bytes.js'); let r; try { r = P.rule({ recall: recallAt ?? undefined, stray: strayAt ?? undefined, confidence: confAt ?? undefined, name: nameAt ?? undefined }); } catch (e) { fail(e.message); }
+    const dir = outDir ?? '.', rt = `${dir}/bar.rt`; fs.mkdirSync(dir, { recursive: true }); fs.writeFileSync(rt, r.source);
+    const pct = b => `${(b / 100).toFixed(2).replace(/\.?0+$/, '')}%`; console.log([`Wrote ${rt}: the bar, as a Rattle program for Solana.`, '', `  passes only if, at ${r.confidence}% confidence, recall is at least ${pct(r.recall)} and the stray rate is at most ${pct(r.stray)}`, ''].join('\n'));
+    const rc = B.findRattlec(rattlecAt); if (!rc) { console.log(`To compile it, check its bytes and get its registration, install rattlec and run this again:\n\n  git clone https://github.com/RattleSolana/rattlec && cd rattlec && cargo build --release\n  export RATTLEC=$PWD/target/release/rattlec`); break; }
+    let b, c; try { b = B.build(rt, rc); fs.writeFileSync(`${dir}/bar.so`, b.shipped); fs.writeFileSync(`${dir}/bar.plain.so`, b.plain); fs.writeFileSync(`${dir}/bar.json`, JSON.stringify(b.idl, null, 2)); c = B.check({ source: r.source, shipped: b.shipped, plain: b.plain, idl: b.idl }, { seed }); } catch (e) { fail(e.message, 3); }
+    console.log(B.render(c, rt, { short: true }).split('\n').filter(l => !/^This runs the bytes/.test(l)).join('\n').trimEnd() + '\n');
+    if (!c.ok) { console.log('The compiled bar does not keep its own contract. Do not register it.'); process.exitCode = 1; break; }
+    console.log([`REGISTRATION  ${P.registration(b.shipped)}`, '', `That is the sha256 of ${dir}/bar.so. Publish it before the data exists. Anyone can then check a deployed`, 'program against it, and that nobody can replace it:', '', `  charmer sealed PROGRAM_ADDRESS --elf ${dir}/bar.so`, '', 'and judge a result with the same bytes:', '', `  charmer verdict ${dir}/bar.so --hits 46 --misses 2 --strays 3 --clean 180`].join('\n')); break; }
+  case 'verdict': {
+    if (!rest[0]) fail('Which bar? For example: charmer verdict bar.so --hits 46 --misses 2 --strays 3 --clean 180');
+    const P = await import('../src/bio/prereg.js'); const so = fs.readFileSync(rest[0]), c = { hits: hitsN ?? '0', misses: missesN ?? '0', strays: straysN ?? '0', clean: cleanN ?? '0' }; let v, r;
+    try { v = P.verdict(so, c); const src = [rest[0].replace(/\.so$/, '.rt')].find(f => fs.existsSync(f)), text = src ? fs.readFileSync(src, 'utf8') : ''; const num = k => Number((new RegExp(`const ${k}: u64 = ([\\d_]+);`).exec(text)?.[1] ?? '').replace(/_/g, '')); const z2 = num('Z2'); r = text && z2 ? { recall: num('MIN_RECALL'), stray: num('MAX_STRAY'), confidence: Number(Object.entries(P.Z2).find(([, x]) => x === z2)?.[0] ?? 95) } : null; } catch (e) { fail(e.message, 3); }
+    if (json) console.log(JSON.stringify({ status: v.status, steps: v.steps, registration: P.registration(so), counts: c }, null, 2)); else { console.log(r ? P.render(r, v, c) : `${v.status === 'passes' ? 'PASSES' : v.status === 'fails' ? 'FAILS ' : 'TOO MANY'}  the bar, as the compiled program judges it\n\n(The bar's source, ${rest[0].replace(/\.so$/, '.rt')}, is not beside it, so the rates are not worked out here.)`); console.log(`\nbar ${P.registration(so)}`); }
+    process.exitCode = v.status === 'passes' ? 0 : 1; break; }
   case 'svm': {
     if (!rest[0]) fail('Which program file? For example: charmer svm target/deploy/program.so');
     const { readElf } = await import('../src/svm/elf.js'); const I = await import('../src/svm/isa.js'); let e; try { e = readElf(fs.readFileSync(rest[0])); } catch (x) { fail(x.message, 3); }

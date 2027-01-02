@@ -1,0 +1,100 @@
+#![dialect(Rust)]
+//! A pre-registered bar for a splice-variant screen.
+//!
+//! It passes only when the data shows, at 95 percent confidence, that the screen
+//! catches at least 90 percent of what it should, and flags at most 5 percent of
+//! what it should not. "Shows" is the Wilson score bound, in whole numbers.
+//!
+//! Instruction 0 takes four little-endian u64 counts: hits, misses, strays, clean.
+//! It logs the verdict (1 or 0) and the counts. The reporter signs.
+//! Nothing here can be changed once the program is deployed without an upgrade authority.
+
+const SCALE: u64 = 10_000;
+// z squared in ten-thousandths, for 95 percent two-sided.
+const Z2: u64 = 38_416;
+const MIN_RECALL: u64 = 9_000;
+const MAX_STRAY: u64 = 500;
+// The most items one side of a count may have, so that no product below can wrap.
+const MOST: u64 = 1_000_000;
+
+// Is the Wilson lower bound on k of n at least `floor`? A rate is in ten-thousandths.
+fn at_least(k: u64, n: u64, floor: u64) -> bool
+    requires counted { k <= n }
+    requires sized { n <= MOST }
+    requires a_rate { floor <= SCALE }
+    ensures exact { result == (n > 0 && k * SCALE >= floor * n && (k * SCALE - floor * n) * (k * SCALE - floor * n) * SCALE >= Z2 * floor * (SCALE - floor) * n) }
+    ensures never_on_nothing { n > 0 || !result }
+    ensures never_below_the_bar { !result || k * SCALE >= floor * n }
+{
+    if n == 0 {
+        return false;
+    }
+    let have = k as u128 * SCALE as u128;
+    let need = floor as u128 * n as u128;
+    if have < need {
+        return false;
+    }
+    let gap = have - need;
+    gap * gap * SCALE as u128 >= Z2 as u128 * floor as u128 * (SCALE - floor) as u128 * n as u128
+}
+
+// Is the Wilson upper bound on k of n at most `ceiling`?
+fn at_most(k: u64, n: u64, ceiling: u64) -> bool
+    requires counted { k <= n }
+    requires sized { n <= MOST }
+    requires a_rate { ceiling <= SCALE }
+    ensures exact { result == (n > 0 && k * SCALE <= ceiling * n && (ceiling * n - k * SCALE) * (ceiling * n - k * SCALE) * SCALE >= Z2 * ceiling * (SCALE - ceiling) * n) }
+    ensures never_on_nothing { n > 0 || !result }
+    ensures never_above_the_bar { !result || k * SCALE <= ceiling * n }
+{
+    if n == 0 {
+        return false;
+    }
+    let have = k as u128 * SCALE as u128;
+    let room = ceiling as u128 * n as u128;
+    if have > room {
+        return false;
+    }
+    let gap = room - have;
+    gap * gap * SCALE as u128 >= Z2 as u128 * ceiling as u128 * (SCALE - ceiling) as u128 * n as u128
+}
+
+// The bar itself. Both halves, or nothing.
+fn passes(hits: u64, misses: u64, strays: u64, clean: u64) -> bool
+    requires positives_sized { hits <= MOST && misses <= MOST && hits + misses <= MOST }
+    requires negatives_sized { strays <= MOST && clean <= MOST && strays + clean <= MOST }
+    ensures needs_the_recall { !result || hits * SCALE >= MIN_RECALL * (hits + misses) }
+    ensures needs_the_selectivity { !result || strays * SCALE <= MAX_STRAY * (strays + clean) }
+    ensures needs_evidence { !result || (hits + misses > 0 && strays + clean > 0) }
+{
+    at_least(hits, hits + misses, MIN_RECALL) && at_most(strays, strays + clean, MAX_STRAY)
+}
+
+#[accounts]
+struct Report {
+    #[signer]
+    reporter: Account,
+}
+
+#[error]
+enum BarError {
+    /// A count is past one million on one side. Split the report.
+    TooMany,
+}
+
+#[instruction(0)]
+fn judge(a: &Report, hits: u64, misses: u64, strays: u64, clean: u64) -> u64 {
+    // The compiler does not keep `requires`, so the entry checks it.
+    if hits > MOST || misses > MOST || strays > MOST || clean > MOST {
+        return BarError::TooMany;
+    }
+    if hits + misses > MOST || strays + clean > MOST {
+        return BarError::TooMany;
+    }
+    let mut verdict = 0;
+    if passes(hits, misses, strays, clean) {
+        verdict = 1;
+    }
+    sol::log_u64(verdict, hits, misses, strays, clean);
+    0
+}

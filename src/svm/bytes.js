@@ -119,7 +119,9 @@ export function build(file, rattlec) {
 export function check(g, o = {}) {
   const { fns, consts } = contracts(g.source); const se = readElf(g.shipped), shipped = new Program(se), plain = g.plain ? new Program(readElf(g.plain)) : null;
   const out = { bytes: se.size, instructions: shipped.code.length, version: se.version, notes: se.notes, refused: verify(shipped.code), same: g.given ? g.given.equals(g.shipped) : null, functions: [], entry: null };
-  for (const f of fns) { if (o.only && f.name !== o.only) continue; if (f.name === 'entrypoint') continue; const where = shipped.at(f.name) !== undefined ? shipped : plain ?? shipped; const r = checkFunction(where, f, consts, o); r.build = where === shipped ? 'shipped' : 'plain'; out.functions.push(r); }
+  for (const f of fns) { if (o.only && f.name !== o.only) continue; if (f.name === 'entrypoint') continue; // A function is held to its contract on the plain build. An optimiser may keep a function's name in the shipped build and still
+    // specialise its body to the only values its callers pass, so calling it there with other arguments proves nothing.
+    const where = plain ?? shipped; const r = checkFunction(where, f, consts, o); r.build = where === shipped ? 'shipped' : 'plain'; out.functions.push(r); }
   if (plain && g.idl && o.entry !== false) out.entry = compare(shipped, plain, g.idl, o);
   out.ok = !out.refused.length && out.same !== false && !out.functions.some(f => f.status === 'broken') && !(out.entry?.differ.length); return out;
 }
@@ -130,7 +132,7 @@ export function render(r, file, o = {}) {
   if (r.same === false) out.push('', 'DIFFERS  the program file you gave is not what this source compiles to. Everything below is about the source\'s own build.'); else if (r.same) out.push('  the program file you gave is byte for byte what this source compiles to');
   out.push('');
   for (const f of r.functions) {
-    const tag = { holds: 'HOLDS  ', broken: 'BROKEN ', blind: 'BLIND  ', missing: 'MISSING' }[f.status]; const on = f.build === 'plain' ? ' (plain build)' : '';
+    const tag = { holds: 'HOLDS  ', broken: 'BROKEN ', blind: 'BLIND  ', missing: 'MISSING' }[f.status]; const on = f.build === 'plain' ? ' (plain build)' : ' (shipped build, which an optimiser may have specialised: give --plain to be sure)';
     if (f.status === 'holds') { out.push(`${tag}  ${f.name}  line ${f.line}  every ensures held on the bytes, for ${n(f.runs)} inputs${on}`); const w = f.wrong; if (w) { const judged = w.caught + w.silent.length; out.push(`         wrong bytes: of ${judged + w.crashed} one-instruction changes that alter what it does, the contract catches ${w.caught}${w.crashed ? `, ${w.crashed} crash` : ''}${w.silent.length ? ` and ${w.silent.length} pass unnoticed` : ''}${w.tried < w.of ? ` (${w.tried} of ${w.of} tried before time ran out)` : ''}`); for (const s of w.silent.slice(0, o.short ? 1 : 3)) out.push(`         it would still accept instruction ${s.pc} as \`${s.now}\` in place of \`${s.was}\`: ${s.call} would give ${s.got} and not ${s.had}`); } if (f.aborts) out.push(`         inside its requires, the bytes stop for ${f.aborts.call}: ${f.aborts.why}`); }
     else if (f.status === 'broken') for (const x of f.found) out.push(`${tag}  ${f.name}  line ${x.line}  the bytes break ${x.label ? `\`${x.label}\`` : 'an ensures'}: ${x.call} returns ${x.gives}`, `         it promises { ${x.says} }${on}`);
     else out.push(`${tag}  ${f.name}  line ${f.line}  ${f.why}`);
