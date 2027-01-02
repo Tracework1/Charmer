@@ -5,13 +5,19 @@
 //! catches at least 90 percent of what it should, and flags at most 5 percent of
 //! what it should not. "Shows" is the Wilson score bound, in whole numbers.
 //!
+//! confidence: 95
+//! A screen sitting exactly on either threshold passes that half at most 2.50 percent of the time,
+//! at every sample size up to 3,000. That is worked out exactly, not approximated: the textbook
+//! constant let 2.64 percent through, so z squared is raised from 3.8416 to 3.9216.
+//! One report per registration. Reporting again after more data is a different design.
+//!
 //! Instruction 0 takes four little-endian u64 counts: hits, misses, strays, clean.
 //! It logs the verdict (1 or 0) and the counts. The reporter signs.
 //! Nothing here can be changed once the program is deployed without an upgrade authority.
 
 const SCALE: u64 = 10_000;
-// z squared in ten-thousandths, for 95 percent two-sided.
-const Z2: u64 = 38_416;
+// z squared in ten-thousandths, for 95 percent two-sided, calibrated.
+const Z2: u64 = 39_216;
 const MIN_RECALL: u64 = 9_000;
 const MAX_STRAY: u64 = 500;
 // The most items one side of a count may have, so that no product below can wrap.
