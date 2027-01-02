@@ -1,0 +1,130 @@
+{
+  "idl": "rattle/0.1",
+  "name": "docket",
+  "instructions": [
+    {
+      "name": "open",
+      "discriminator": 0,
+      "accounts": [
+        { "name": "sponsor", "signer": true, "writable": true },
+        { "name": "assessor", "signer": true, "writable": false },
+        { "name": "study", "signer": false, "writable": true, "owner": "program", "data": "Study", "init": true, "payer": "sponsor", "space": 344, "seeds": [{ "const": "study" }, { "account": "sponsor" }, { "arg": "protocol" }] },
+        { "name": "system", "signer": false, "writable": false, "address": "11111111111111111111111111111111" }
+      ],
+      "args": [
+        { "name": "protocol", "type": { "bytes": 32 } },
+        { "name": "min_recall", "type": "u64" },
+        { "name": "max_stray", "type": "u64" },
+        { "name": "z2", "type": "u64" },
+        { "name": "due", "type": "u64" },
+        { "name": "plan", "type": { "vec": "u64" } }
+      ]
+    },
+    {
+      "name": "commit",
+      "discriminator": 1,
+      "accounts": [
+        { "name": "sponsor", "signer": true, "writable": false },
+        { "name": "assessor", "signer": true, "writable": false },
+        { "name": "study", "signer": false, "writable": true, "owner": "program", "data": "Study", "hasOne": ["sponsor", "assessor"] }
+      ],
+      "args": [
+        { "name": "calls", "type": { "bytes": 32 } },
+        { "name": "labels", "type": { "bytes": 32 } }
+      ]
+    },
+    {
+      "name": "judge",
+      "discriminator": 2,
+      "accounts": [
+        { "name": "study", "signer": false, "writable": true, "owner": "program", "data": "Study" }
+      ],
+      "args": [
+        { "name": "calls", "type": "bytes" },
+        { "name": "labels", "type": "bytes" }
+      ]
+    },
+    {
+      "name": "lapse",
+      "discriminator": 3,
+      "accounts": [
+        { "name": "study", "signer": false, "writable": true, "owner": "program", "data": "Study" }
+      ],
+      "args": []
+    }
+  ],
+  "accounts": [
+    {
+      "name": "Study",
+      "discriminator": [106, 2, 73, 193, 206, 176, 189, 46],
+      "size": 336,
+      "fields": [
+        { "name": "sponsor", "type": { "bytes": 32 }, "offset": 0 },
+        { "name": "assessor", "type": { "bytes": 32 }, "offset": 32 },
+        { "name": "protocol", "type": { "bytes": 32 }, "offset": 64 },
+        { "name": "calls", "type": { "bytes": 32 }, "offset": 96 },
+        { "name": "labels", "type": { "bytes": 32 }, "offset": 128 },
+        { "name": "state", "type": "u64", "offset": 160 },
+        { "name": "min_recall", "type": "u64", "offset": 168 },
+        { "name": "max_stray", "type": "u64", "offset": 176 },
+        { "name": "z2", "type": "u64", "offset": 184 },
+        { "name": "looks", "type": "u64", "offset": 192 },
+        { "name": "look", "type": "u64", "offset": 200 },
+        { "name": "positives", "type": { "array": ["u64", 4] }, "offset": 208 },
+        { "name": "negatives", "type": { "array": ["u64", 4] }, "offset": 240 },
+        { "name": "hits", "type": "u64", "offset": 272 },
+        { "name": "misses", "type": "u64", "offset": 280 },
+        { "name": "strays", "type": "u64", "offset": 288 },
+        { "name": "clean", "type": "u64", "offset": 296 },
+        { "name": "opened_at", "type": "u64", "offset": 304 },
+        { "name": "due", "type": "u64", "offset": 312 },
+        { "name": "committed_at", "type": "u64", "offset": 320 },
+        { "name": "settled_at", "type": "u64", "offset": 328 }
+      ]
+    }
+  ],
+  "layouts": [],
+  "events": [],
+  "errors": [
+    { "code": 100, "name": "UnknownInstruction", "msg": "The first byte of the instruction data names no instruction" },
+    { "code": 101, "name": "InstructionDataLength", "msg": "The instruction data's length isn't what the arguments need" },
+    { "code": 2000, "name": "NotEnoughAccounts", "msg": "Fewer accounts than the instruction declares" },
+    { "code": 2001, "name": "DuplicateAccount", "msg": "A declared account is passed twice" },
+    { "code": 2002, "name": "MissingSignature", "msg": "An account that must sign didn't" },
+    { "code": 2003, "name": "NotWritable", "msg": "An account that must be writable was passed read-only" },
+    { "code": 2004, "name": "WrongOwner", "msg": "An account has the wrong owner" },
+    { "code": 2005, "name": "DataTooSmall", "msg": "An account's data is smaller than its type" },
+    { "code": 2006, "name": "WrongAddress", "msg": "An account isn't the address it must be" },
+    { "code": 2007, "name": "WrongDiscriminator", "msg": "An account's data doesn't start with its type's discriminator" },
+    { "code": 2008, "name": "WrongSeeds", "msg": "An account isn't the address of its seeds" },
+    { "code": 2009, "name": "WrongMint", "msg": "A token account is of another mint" },
+    { "code": 2010, "name": "WrongAuthority", "msg": "A token account is owned by someone else" },
+    { "code": 2011, "name": "WrongAccountType", "msg": "A mint or token account isn't one" },
+    { "code": 2012, "name": "NotInitialized", "msg": "A mint or token account isn't initialized" },
+    { "code": 2013, "name": "Frozen", "msg": "A token account is frozen" },
+    { "code": 2014, "name": "DiscriminatorAlreadySet", "msg": "An account to initialize already has a discriminator" },
+    { "code": 2015, "name": "AccountInUse", "msg": "An account to create already has data or an owner other than the system program" },
+    { "code": 2016, "name": "CloseIntoItself", "msg": "An account to close is also the one to receive its lamports" },
+    { "code": 2017, "name": "HasOneMismatch", "msg": "An account's data doesn't hold the key of the account it names" },
+    { "code": 2018, "name": "ConstraintFailed", "msg": "An account's #[constraint] doesn't hold" },
+    { "code": 2019, "name": "ReallocTooLarge", "msg": "An account would grow by more than 10,240 bytes in one instruction, or shrink below its type" },
+    { "code": 6000, "name": "SamePerson", "msg": "The sponsor cannot be their own assessor." },
+    { "code": 6001, "name": "BadRule", "msg": "A threshold, the statistic or the deadline is out of range." },
+    { "code": 6002, "name": "BadPlan", "msg": "The plan is one to four looks, each with items of both kinds." },
+    { "code": 6003, "name": "WrongState", "msg": "This study is not waiting for that step." },
+    { "code": 6004, "name": "Overdue", "msg": "The deadline has passed." },
+    { "code": 6005, "name": "NotYet", "msg": "The deadline has not passed." },
+    { "code": 6006, "name": "SameHash", "msg": "The two hashes are the same." },
+    { "code": 6007, "name": "WrongOpening", "msg": "An opening does not match what was committed." },
+    { "code": 6008, "name": "WrongSize", "msg": "An opening does not cover exactly the planned items." },
+    { "code": 6009, "name": "WrongMix", "msg": "The labels do not hold the planned number of positives." }
+  ],
+  "types": [],
+  "encoding": {
+    "instruction": "discriminator as 1 byte, then each argument in order as Borsh encodes it: integers little-endian, packed with no padding",
+    "bool": "1 byte, 0 or 1",
+    "bytes": "a u32 length, then the bytes; a string's must be UTF-8",
+    "option": "1 byte, 0 (None) or 1 (Some, then the value)",
+    "vec": "a u32 count, then the elements"
+  }
+}

@@ -2,7 +2,7 @@
 // are u64 and wrap, division by zero faults, four regions at fixed addresses (read-only data at 0,
 // stack at 2^33 in 4096-byte frames, a 32 KiB heap at 3·2^32, the input at 2^34), and r6..r9 and r10
 // are saved and restored by the machine around every call.
-import { decodeAll, SYSCALLS } from './isa.js';
+import { decodeAll, SYSCALLS } from './isa.js'; import { play } from './world.js';
 const M = (1n << 64n) - 1n, M32 = 0xffffffffn, STACK = 1n << 33n, HEAP = 3n << 32n, INPUT = 1n << 34n, FRAME = 4096n, DEPTH = 64;
 const sx32 = v => (v & 0x80000000n ? v | 0xffffffff00000000n : v), sgn = v => (v >> 63n ? v - (1n << 64n) : v);
 const alu64 = (op, a, b) => { switch (op) { case 'add': return (a + b) & M; case 'sub': return (a - b) & M; case 'mul': return (a * b) & M; case 'div': return b ? a / b : null; case 'mod': return b ? a % b : null; case 'or': return a | b; case 'and': return a & b; case 'xor': return a ^ b; case 'lsh': return (a << (b & 63n)) & M; case 'rsh': return a >> (b & 63n); case 'neg': return (-a) & M; case 'mov': return b; case 'arsh': return (sgn(a) >> (b & 63n)) & M; } };
@@ -46,6 +46,7 @@ export function run(prog, o = {}) {
         else if (name === 'sol_memcpy_' || name === 'sol_memmove_') { const to = bytes(a, c, true), from = bytes(b, c); if (!to || !from) return done('fault', 'it copied bytes that are not mapped'); Buffer.from(from).copy(to); reg[0] = 0n; }
         else if (name === 'sol_memset_') { const to = bytes(a, c, true); if (!to) return done('fault', 'it set bytes that are not mapped'); to.fill(Number(b & 0xffn)); reg[0] = 0n; }
         else if (name === 'sol_memcmp_') { const x = bytes(a, c), y = bytes(b, c); if (!x || !y || !wr(d, 4, BigInt.asUintN(32, BigInt(Math.sign(Buffer.compare(x, y)))))) return done('fault', 'it compared bytes that are not mapped'); reg[0] = 0n; }
+        else if (o.world) { const r = play(name, [a, b, c, d, e], { bytes }, o.world); if (r === null) return done('blind', `it makes the syscall ${name ?? '0x' + i.hash.toString(16)}, which Charmer's machine does not play`); if (typeof r === 'object') return done(r.stop, r.why); reg[0] = r; }
         else return done('blind', `it makes the syscall ${name ?? '0x' + i.hash.toString(16)}, which Charmer's machine does not play`);
         pc++; break; }
       default: return done('fault', i.k === 'lddw2' ? 'it ran the second half of an lddw' : 'it ran a byte that is no instruction');

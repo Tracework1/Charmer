@@ -50,6 +50,7 @@ export function verify(code) {
     if (i.k === 'call') { const t = pc + 1 + i.imm; if (t < 0 || t >= n) say(pc, `it calls ${t}, outside the code`); else if (second(t)) say(pc, 'it calls into the middle of an lddw'); }
     if (i.k === 'syscall' && !SYSCALLS.has(i.hash)) say(pc, `syscall 0x${i.hash.toString(16)} is not one Charmer knows by name`);
     if ((i.k === 'alu64' || i.k === 'alu32') && !i.reg && (i.op === 'div' || i.op === 'mod') && i.imm === 0) say(pc, 'it divides by a constant zero');
+    if ((i.k === 'alu64' || i.k === 'alu32') && !i.reg && ['lsh', 'rsh', 'arsh'].includes(i.op) && (i.imm < 0 || i.imm >= (i.k === 'alu64' ? 64 : 32))) say(pc, `it shifts a ${i.k === 'alu64' ? 64 : 32}-bit value by a constant ${i.imm}`);
   });
   if (n && !['exit', 'ja'].includes(code[n - 1].k) && code[n - 1].k !== 'lddw2') say(n - 1, 'the code can run off its end');
   return bad;

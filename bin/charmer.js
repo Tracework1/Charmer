@@ -34,6 +34,9 @@ const HELP = `charmer: a buddy for the Rattle language
   charmer duel                  set Charmer's sBPF machine against svm-antt's, the one the Solana proofs
                                 trust: random programs run on both, AnTT's kernel as referee.
                                 --programs N (1000), --seed N, --svm DIR
+                                --real sets it against the real Solana VM instead (pip install solders)
+  charmer docket                a public record of what a study promised and what it found, kept by a
+                                Rattle program on Solana. charmer docket help lists its commands
   charmer prereg                write a pre-registered bar for a screen or a trial as a Rattle program
                                 for Solana: --recall 0.9 --stray 0.05 --confidence 95 --out DIR.
                                 Compiles it, checks its bytes, and prints the hash to publish
@@ -129,7 +132,12 @@ switch (cmd) {
     if (antt.why || !svm) { if (outDir) { fs.mkdirSync(`${outDir}/src`, { recursive: true }); fs.writeFileSync(`${outDir}/src/Reach.antt`, m.text); fs.writeFileSync(`${outDir}/src/Lib.antt`, 'pub mod Reach\n'); console.log(R.render(m, null, rest[0])); console.log(`\nWrote ${outDir}/src/Reach.antt. It needs a project file that mounts std, native and svm.`); process.exitCode = 0; break; } fail(R.HOW, 3); }
     try { v = R.check(m, antt, svm, { out: outDir }); } catch (e) { fail(e.message, 3); }
     console.log(json ? JSON.stringify({ ok: v.ok, cases: m.cases, rejected: v.rejected, left: m.left, seconds: v.seconds }, null, 2) : R.render(m, v, rest[0])); process.exitCode = v.ok ? 0 : 1; break; }
+  case 'docket': { // it reads its own flags, before the shared ones are taken
+    const { main } = await import('../src/docket/cli.js'); let r; try { r = await main(process.argv.slice(process.argv.indexOf('docket') + 1)); } catch (e) { fail(e.message, /Solana node|no account/.test(e.message) ? 3 : 2); } console.log(r.text); process.exitCode = r.code; break; }
   case 'duel': {
+    if (own.includes('--real')) {
+      const A = await import('../src/svm/agave.js'), vm = A.findVm(); if (!vm) fail(A.HOW, 3); const want = Number(programsN ?? 20000); if (!(want > 0)) fail('--programs needs a number above zero');
+      let r; try { r = A.duel(vm, { programs: want, seed: seed ?? 1 }); } catch (e) { fail(e.message, 3); } console.log(json ? JSON.stringify(r, null, 2) : A.render(r)); process.exitCode = r.agreed === r.programs ? 0 : 1; break; }
     const D = await import('../src/svm/duel.js'), R = await import('../src/svm/reach.js'), { findAntt } = await import('../src/prover.js'); const antt = findAntt(anttAt), svm = svmAt ?? process.env.SVM_ANTT;
     if (antt.why || !svm) fail(R.HOW.replace(/charmer reach/g, 'charmer duel').replace(/\n\nWithout them[^]*$/, ''), 3);
     const want = Number(programsN ?? 1000); if (!(want > 0)) fail('--programs needs a number above zero');

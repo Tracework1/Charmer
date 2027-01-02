@@ -5,7 +5,7 @@
 // calls), runs each on both, and has AnTT's kernel say whether they agree, to the step.
 // A disagreement is a bug in one of the two machines. Which one is for a person to decide.
 import fs from 'node:fs'; import os from 'node:os'; import path from 'node:path'; import { spawnSync } from 'node:child_process';
-import { decodeAll, show, verify } from './isa.js'; import { Program, run } from './vm.js'; import { toIsa } from './reach.js'; import { rng } from './bytes.js';
+import { decodeAll, show, verify, murmur3 } from './isa.js'; import { Program, run } from './vm.js'; import { toIsa } from './reach.js'; import { rng } from './bytes.js';
 const ins = (opc, dst = 0, src = 0, off = 0, imm = 0) => { const b = Buffer.alloc(8); b[0] = opc; b[1] = (src << 4) | dst; b.writeInt16LE(off, 2); b.writeInt32LE(imm | 0, 4); return b; };
 const lddw = (d, v) => [ins(0x18, d, 0, 0, Number(v & 0xffffffffn)), ins(0, 0, 0, 0, Number((v >> 32n) & 0xffffffffn))];
 const U = (1n << 64n) - 1n, STACK = 1n << 33n, HEAP = 3n << 32n, INPUT = 1n << 34n;
@@ -13,7 +13,7 @@ const EDGE = [0n, 1n, 2n, 3n, 7n, 31n, 32n, 33n, 63n, 64n, 65n, 255n, 0x7fffn, 0
 const IMM = [0, 1, 2, -1, -2, 7, 31, 32, 33, 63, 64, 65, 127, 128, 255, 256, 0x7fff, 0x8000, 0xffff, 0x7fffffff, -0x80000000, -0x7fffffff, 0x10000];
 const ALUOPS = [0, 1, 2, 3, 4, 5, 6, 7, 9, 10, 11, 12], JOPS = [1, 2, 3, 4, 5, 6, 7, 10, 11, 12, 13], LDX = [0x71, 0x69, 0x61, 0x79], STX = [0x73, 0x6b, 0x63, 0x7b], ST = [0x72, 0x6a, 0x62, 0x7a];
 /** One random program: { bytes, input }. Jumps only go forward and loops count down, so every program ends. */
-export function program(r) {
+export function program(r, o = {}) {
   const body = [], val = () => { const t = r(); return t < .5 ? r.pick(EDGE) : t < .75 ? r.big(64) : t < .9 ? r.big(1 + r.int(64)) : (U - r.big(1 + r.int(40))) & U; }, imm = () => (r() < .7 ? r.pick(IMM) : (r.int(0x7fffffff) - 0x40000000) | 0), reg = () => r.int(10), input = r() < .4 ? Buffer.from(Array.from({ length: 8 * r.int(5) }, () => r.int(256))) : Buffer.alloc(0);
   const push = (...b) => body.push(...b.flat());
   for (const k of [0, 2, 3, 4, 5, 6, 7, 8, 9]) push(lddw(k, val())); // every register starts with something worth computing on
@@ -33,7 +33,7 @@ export function program(r) {
   // lay it out: prologue, [loop head], slots, [loop tail], fold, exit, callee
   const out = [...body]; if (loop) out.push(...lddw(9, BigInt(loop)));
   const head = out.length, starts = []; let at = head; for (const s of slots) { starts.push(at); at += s.length === 2 && Buffer.isBuffer(s[0]) ? 2 : 1; if (s[0].call && s[0].x) at += 2; }
-  const tail = at, after = tail + (loop ? 2 : 0), fold = 9, exitAt = after + fold, callee = exitAt + 1; let pc = head;
+  const tail = at, after = tail + (loop ? 2 : 0), fold = o.say ? 16 : 9, exitAt = after + fold, callee = exitAt + 1; let pc = head;
   for (let k = 0; k < slots.length; k++) { const s = slots[k][0];
     if (Buffer.isBuffer(s)) { out.push(...slots[k]); pc += slots[k].length; continue; }
     const targets = [...starts.slice(k + 1), tail], to = r.pick(targets);
@@ -43,7 +43,9 @@ export function program(r) {
     else { out.push(ins(0x85, 0, 1, 0, callee - pc - 1)); pc++; }
   }
   if (loop) out.push(ins(0x17, 9, 0, 0, 1), ins(0x55, 9, 0, head - (tail + 1) - 1, 0));
-  for (let k = 1; k <= 9; k++) out.push(ins(0xaf, 0, k)); out.push(ins(0x95));
+  for (let k = 1; k <= 9; k++) out.push(ins(0xaf, 0, k));
+  if (o.say) out.push(ins(0xbf, 1, 0), ...[2, 3, 4, 5].map(k => ins(0xb7, k)), ins(0x85, 0, 0, 0, murmur3('sol_log_64_') | 0), ins(0xb7, 0)); // the real VM shows r0 only as a log
+  out.push(ins(0x95));
   // the callee: a little work, sometimes one more call down, then back
   out.push(ins(0x07, 6, 0, 0, imm()), ins(0x7b, 10, 6, -8), ins(0x79, 7, 10, -8), ins(r.pick([0x0f, 0x2f, 0xaf, 0x1f]), 0, 7)); if (r() < .04) out.push(ins(0x85, 0, 1, 0, -5)); out.push(ins(0x95));
   return { bytes: Buffer.concat(out), input };

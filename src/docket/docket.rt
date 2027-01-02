@@ -1,0 +1,338 @@
+#![dialect(Rust)]
+//! The docket: a public record of what a study promised, and what it found.
+//!
+//! One program, for everyone, final once its upgrade authority is gone. A
+//! study is an account this program owns. It is opened before the data, and
+//! it is never closed, rewritten or reopened.
+//!
+//!   0 open    the sponsor and the assessor both sign. The protocol's hash,
+//!             the thresholds, the statistic and every planned look are fixed.
+//!   1 commit  for the look that is due, both sign two hashes: the sponsor's
+//!             calls and the assessor's labels. Neither has seen the other's.
+//!   2 judge   anyone brings the two openings. This program checks them
+//!             against the hashes, counts them itself, and applies the rule.
+//!   3 lapse   anyone, once the study is overdue. Silence becomes a result.
+//!
+//! Nobody reports a count. Nobody can look at a time that was not planned,
+//! or look twice. A failure stays as visible as a pass.
+
+use sol::{load_u32, log_u64, memcmp, memcpy, sha256, slot};
+
+const SCALE: u64 = 10_000;
+const LOOKS: u64 = 4;
+// A look's calls and labels must fit one transaction together.
+const ITEMS: u64 = 3_000;
+const MOST: u64 = 1_000_000;
+// z squared, in ten-thousandths. Below the least, 90 percent would not hold.
+const Z2_LEAST: u64 = 27_055;
+const Z2_MOST: u64 = 1_000_000;
+
+const OPEN: u64 = 1;
+const COMMITTED: u64 = 2;
+const PASSED: u64 = 3;
+const FAILED: u64 = 4;
+const LAPSED: u64 = 5;
+
+// An opening is one tag byte, 31 bytes of salt, then one bit per item. The
+// tags differ, so a sponsor who copies the assessor's hash cannot open it.
+const CALLS_TAG: u64 = 67;
+const LABELS_TAG: u64 = 76;
+const HEAD: u64 = 32;
+const SCRATCH: u64 = 0x3_0000_2000;
+
+#[repr(C)]
+struct Study {
+    sponsor: [u8; 32],
+    assessor: [u8; 32],
+    protocol: [u8; 32],
+    calls: [u8; 32],
+    labels: [u8; 32],
+    state: u64,
+    min_recall: u64,
+    max_stray: u64,
+    z2: u64,
+    looks: u64,
+    look: u64,
+    positives: [u64; 4],
+    negatives: [u64; 4],
+    hits: u64,
+    misses: u64,
+    strays: u64,
+    clean: u64,
+    opened_at: u64,
+    due: u64,
+    committed_at: u64,
+    settled_at: u64,
+}
+
+#[error]
+enum DocketError {
+    /// The sponsor cannot be their own assessor.
+    SamePerson = 6000,
+    /// A threshold, the statistic or the deadline is out of range.
+    BadRule = 6001,
+    /// The plan is one to four looks, each with items of both kinds.
+    BadPlan = 6002,
+    /// This study is not waiting for that step.
+    WrongState = 6003,
+    /// The deadline has passed.
+    Overdue = 6004,
+    /// The deadline has not passed.
+    NotYet = 6005,
+    /// The two hashes are the same.
+    SameHash = 6006,
+    /// An opening does not match what was committed.
+    WrongOpening = 6007,
+    /// An opening does not cover exactly the planned items.
+    WrongSize = 6008,
+    /// The labels do not hold the planned number of positives.
+    WrongMix = 6009,
+}
+
+// Is the Wilson lower bound on k of n at least `floor`, for this z squared?
+fn at_least(k: u64, n: u64, floor: u64, z2: u64) -> bool
+    requires counted { k <= n }
+    requires sized { n <= MOST }
+    requires a_rate { floor <= SCALE }
+    requires a_z { z2 <= Z2_MOST }
+    ensures exact { result == (n > 0 && k * SCALE >= floor * n && (k * SCALE - floor * n) * (k * SCALE - floor * n) * SCALE >= z2 * floor * (SCALE - floor) * n) }
+    ensures never_on_nothing { n > 0 || !result }
+    ensures never_below_the_bar { !result || k * SCALE >= floor * n }
+{
+    if n == 0 {
+        return false;
+    }
+    let have = k as u128 * SCALE as u128;
+    let need = floor as u128 * n as u128;
+    if have < need {
+        return false;
+    }
+    let gap = have - need;
+    gap * gap * SCALE as u128 >= z2 as u128 * floor as u128 * (SCALE - floor) as u128 * n as u128
+}
+
+// Is the Wilson upper bound on k of n at most `ceiling`?
+fn at_most(k: u64, n: u64, ceiling: u64, z2: u64) -> bool
+    requires counted { k <= n }
+    requires sized { n <= MOST }
+    requires a_rate { ceiling <= SCALE }
+    requires a_z { z2 <= Z2_MOST }
+    ensures exact { result == (n > 0 && k * SCALE <= ceiling * n && (ceiling * n - k * SCALE) * (ceiling * n - k * SCALE) * SCALE >= z2 * ceiling * (SCALE - ceiling) * n) }
+    ensures never_on_nothing { n > 0 || !result }
+    ensures never_above_the_bar { !result || k * SCALE <= ceiling * n }
+{
+    if n == 0 {
+        return false;
+    }
+    let have = k as u128 * SCALE as u128;
+    let room = ceiling as u128 * n as u128;
+    if have > room {
+        return false;
+    }
+    let gap = room - have;
+    gap * gap * SCALE as u128 >= z2 as u128 * ceiling as u128 * (SCALE - ceiling) as u128 * n as u128
+}
+
+// How many of a byte's eight bits are set.
+fn ones(x: u64) -> u64
+    requires a_byte { x <= 255 }
+    ensures exact { result == x % 2 + x / 2 % 2 + x / 4 % 2 + x / 8 % 2 + x / 16 % 2 + x / 32 % 2 + x / 64 % 2 + x / 128 % 2 }
+{
+    let a = (x & 0x55) + ((x >> 1) & 0x55);
+    let b = (a & 0x33) + ((a >> 2) & 0x33);
+    (b & 0x0f) + (b >> 4)
+}
+
+// The bytes that hold `items` bits.
+fn room(items: u64) -> u64
+    requires sized { items <= ITEMS }
+    ensures enough { result * 8 >= items }
+    ensures no_more { result * 8 < items + 8 }
+{
+    (items + 7) / 8
+}
+
+// Where a judged study goes: a pass ends it, and so does the last look.
+fn settle(pass: bool, look: u64, looks: u64) -> u64
+    requires planned { look < looks && looks <= LOOKS }
+    ensures a_pass_is_final { !pass || result == PASSED }
+    ensures a_last_failure_is_final { pass || look + 1 < looks || result == FAILED }
+    ensures otherwise_it_waits { pass || look + 1 >= looks || result == OPEN }
+{
+    if pass {
+        PASSED
+    } else if look + 1 < looks {
+        OPEN
+    } else {
+        FAILED
+    }
+}
+
+// Is `opening` what was hashed, under this tag?
+fn opens(opening: &[u8], tag: u64, hash: u64) -> bool {
+    if opening.len() < HEAD || opening[0] as u64 != tag {
+        return false;
+    }
+    sha256(opening, SCRATCH);
+    memcmp(SCRATCH, hash, 32, SCRATCH + 32);
+    load_u32(SCRATCH + 32) == 0
+}
+
+#[accounts]
+struct Opening {
+    #[signer]
+    #[writable]
+    sponsor: Account,
+    #[signer]
+    assessor: Account,
+    #[init(payer = sponsor)]
+    #[writable]
+    #[seeds("study", sponsor, args.protocol)]
+    study: Account<Study>,
+    #[address("11111111111111111111111111111111")]
+    system: Account,
+}
+
+#[accounts]
+struct Committing {
+    #[signer]
+    sponsor: Account,
+    #[signer]
+    assessor: Account,
+    #[writable]
+    #[has_one(sponsor)]
+    #[has_one(assessor)]
+    study: Account<Study>,
+}
+
+#[accounts]
+struct Settling {
+    #[writable]
+    study: Account<Study>,
+}
+
+/// `plan` is the planned positives then negatives of each look's new items.
+#[instruction(0)]
+fn open(a: &mut Opening, protocol: [u8; 32], min_recall: u64, max_stray: u64, z2: u64, due: u64, plan: Vec<u64>) -> u64 {
+    memcmp(a.sponsor.key.as_ptr(), a.assessor.key.as_ptr(), 32, SCRATCH);
+    if load_u32(SCRATCH) == 0 {
+        return DocketError::SamePerson;
+    }
+    let now = slot();
+    if min_recall == 0 || min_recall >= SCALE || max_stray == 0 || max_stray >= SCALE {
+        return DocketError::BadRule;
+    }
+    if z2 < Z2_LEAST || z2 > Z2_MOST || due <= now {
+        return DocketError::BadRule;
+    }
+    let looks = plan.len() / 2;
+    if plan.len() % 2 != 0 || looks == 0 || looks > LOOKS {
+        return DocketError::BadPlan;
+    }
+    for i in 0..looks {
+        let p = plan[2 * i];
+        let n = plan[2 * i + 1];
+        if p == 0 || n == 0 || p > ITEMS || n > ITEMS || p + n > ITEMS {
+            return DocketError::BadPlan;
+        }
+        a.study.positives[i] = p;
+        a.study.negatives[i] = n;
+    }
+    memcpy(a.study.sponsor.as_ptr(), a.sponsor.key.as_ptr(), 32);
+    memcpy(a.study.assessor.as_ptr(), a.assessor.key.as_ptr(), 32);
+    memcpy(a.study.protocol.as_ptr(), protocol.as_ptr(), 32);
+    a.study.state = OPEN;
+    a.study.min_recall = min_recall;
+    a.study.max_stray = max_stray;
+    a.study.z2 = z2;
+    a.study.looks = looks;
+    a.study.opened_at = now;
+    a.study.due = due;
+    0
+}
+
+#[instruction(1)]
+fn commit(a: &mut Committing, calls: [u8; 32], labels: [u8; 32]) -> u64 {
+    if a.study.state != OPEN {
+        return DocketError::WrongState;
+    }
+    let now = slot();
+    if now > a.study.due {
+        return DocketError::Overdue;
+    }
+    memcmp(calls.as_ptr(), labels.as_ptr(), 32, SCRATCH);
+    if load_u32(SCRATCH) == 0 {
+        return DocketError::SameHash;
+    }
+    memcpy(a.study.calls.as_ptr(), calls.as_ptr(), 32);
+    memcpy(a.study.labels.as_ptr(), labels.as_ptr(), 32);
+    a.study.state = COMMITTED;
+    a.study.committed_at = now;
+    0
+}
+
+#[instruction(2)]
+fn judge(a: &mut Settling, calls: &[u8], labels: &[u8]) -> u64 {
+    if a.study.state != COMMITTED {
+        return DocketError::WrongState;
+    }
+    let now = slot();
+    if now > a.study.due {
+        return DocketError::Overdue;
+    }
+    let look = a.study.look;
+    let p = a.study.positives[look];
+    let n = a.study.negatives[look];
+    let items = p + n;
+    let bytes = room(items);
+    if calls.len() != HEAD + bytes || labels.len() != HEAD + bytes {
+        return DocketError::WrongSize;
+    }
+    if !opens(calls, CALLS_TAG, a.study.calls.as_ptr()) || !opens(labels, LABELS_TAG, a.study.labels.as_ptr()) {
+        return DocketError::WrongOpening;
+    }
+    if items % 8 != 0 {
+        let spare = calls[HEAD + bytes - 1] as u64 | labels[HEAD + bytes - 1] as u64;
+        if spare >> (items % 8) != 0 {
+            return DocketError::WrongSize;
+        }
+    }
+    let mut called = 0;
+    let mut real = 0;
+    let mut both = 0;
+    for i in HEAD..HEAD + bytes {
+        let c = calls[i] as u64;
+        let l = labels[i] as u64;
+        called += ones(c);
+        real += ones(l);
+        both += ones(c & l);
+    }
+    if real != p {
+        return DocketError::WrongMix;
+    }
+    a.study.hits += both;
+    a.study.misses += p - both;
+    a.study.strays += called - both;
+    a.study.clean += n - (called - both);
+    let pass = at_least(a.study.hits, a.study.hits + a.study.misses, a.study.min_recall, a.study.z2)
+        && at_most(a.study.strays, a.study.strays + a.study.clean, a.study.max_stray, a.study.z2);
+    a.study.state = settle(pass, look, a.study.looks);
+    a.study.look = look + 1;
+    a.study.settled_at = now;
+    log_u64(a.study.state, a.study.hits, a.study.misses, a.study.strays, a.study.clean);
+    0
+}
+
+#[instruction(3)]
+fn lapse(a: &mut Settling) -> u64 {
+    if a.study.state != OPEN && a.study.state != COMMITTED {
+        return DocketError::WrongState;
+    }
+    let now = slot();
+    if now <= a.study.due {
+        return DocketError::NotYet;
+    }
+    a.study.state = LAPSED;
+    a.study.settled_at = now;
+    0
+}

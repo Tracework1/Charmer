@@ -34,7 +34,7 @@ function inputs(f, consts, r, want) {
 }
 const SWAP = { jeq: 'jne', jne: 'jeq', jgt: 'jge', jge: 'jgt', jlt: 'jle', jle: 'jlt', jsgt: 'jsge', jsge: 'jsgt', jslt: 'jsle', jsle: 'jslt' };
 /** One-instruction changes to a function's bytes: the mistakes a compiler or a hand could make. */
-function mutants(code, from, to) {
+export function mutants(code, from, to) {
   const out = []; for (let pc = from; pc < to; pc++) { const i = code[pc];
     if ((i.k === 'jmp' || i.k === 'jmp32') && SWAP[i.op]) out.push({ pc, now: { ...i, op: SWAP[i.op] } });
     if ((i.k === 'alu64' || i.k === 'alu32') && (i.op === 'add' || i.op === 'sub') && i.dst !== 10) out.push({ pc, now: { ...i, op: i.op === 'add' ? 'sub' : 'add' } });
@@ -92,7 +92,7 @@ export function compare(shipped, ref, idl, o = {}) {
   const seen = new Uint8Array(shipped.code.length), corpus = [], until = Date.now() + (o.ms ?? 4000), names = new Map((idl.errors ?? []).map(e => [String(e.code), e.name])), blind = new Set();
   for (let n = 0; n < (o.runs ?? 3000) && Date.now() < until; n++) {
     const t = corpus.length && r() < .5 ? twist(r.pick(corpus), r) : transaction(idl, r, pool, programId); const input = serialize(t.accounts, t.data, programId);
-    const a = run(shipped, { input, cover: true, budget: 200000 }), b = run(ref, { input, budget: 400000 }); out.runs++;
+    const world = { slot: 100, program: programId, given: t.accounts.filter(x => x.dup === undefined) }, a = run(shipped, { input, cover: true, budget: 200000, world }), b = run(ref, { input, budget: 400000, world }); out.runs++;
     let fresh = false; for (let i = 0; i < seen.length; i++) if (a.pcs[i] && !seen[i]) { seen[i] = 1; fresh = true; } if (fresh) corpus.push(t);
     const key = a.status === 'exit' ? (a.r0 === 0n ? 'ok' : names.get(String(a.r0)) ?? `error ${a.r0}`) : a.status; out.results[key] = (out.results[key] ?? 0) + 1; if (a.status === 'blind') blind.add(a.why);
     let what = null; if (a.status !== b.status || a.status === 'exit' && a.r0 !== b.r0) what = 'the outcome'; else if (a.logs.join('\n') !== b.logs.join('\n')) what = 'the log'; else if (a.status === 'exit' && a.r0 === 0n) { const x = readBack(a.input), y = readBack(b.input); if (x.some((p, i) => p.dup === undefined && (p.lamports !== y[i].lamports || !p.owner.equals(y[i].owner) || !p.data.equals(y[i].data)))) what = 'the accounts afterwards'; }

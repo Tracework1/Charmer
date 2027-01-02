@@ -59,7 +59,7 @@ Both plugins bring the same tools and skill. The agent edits, calls `rattle_next
 
 They work together. Claude or Codex can write the code while Skydive reads you the window, because all of them use the same checks and the same answers.
 
-What was tested: Codex 0.180.0 and Claude Code 2.1.358 install the plugin and connect to all 18 tools, and Codex's own server runs one. The window was used from screenshots and clicks alone. **It hasn't been tried in Skydive itself yet.** If you try it, please tell us how it goes.
+What was tested: Codex 0.180.0 and Claude Code 2.1.358 install the plugin and connect to all 19 tools, and Codex's own server runs one. The window was used from screenshots and clicks alone. **It hasn't been tried in Skydive itself yet.** If you try it, please tell us how it goes.
 
 ## Catch an edit that weakens a contract
 
@@ -197,11 +197,13 @@ charmer duel --programs 1000 --svm ../svm-antt
 AGREED   on all 3,800: the same end, the same r0, in the same number of steps. AnTT's kernel checked each one.
 ```
 
-Charmer has a second sBPF machine, written apart from that model. The duel makes random programs aimed at the places where two readings of one machine come apart: shifts past the register width, 32-bit results and their sign extension, division and remainder by zero, signed and unsigned compares in 64 and 32 bits, loads and stores at the edges of the stack, the heap and the input, calls by offset and by register, and running out of call depth. Each program runs on Charmer's machine, and the result is put to AnTT's kernel as a theorem about svm-antt's machine: it ends this way, with this in `r0`, after exactly this many steps. The kernel agrees or it does not.
+Charmer has a second sBPF machine, written apart from that model, and `charmer duel --real` sets it against the Agave runtime itself (below). The duel makes random programs aimed at the places where two readings of one machine come apart: shifts past the register width, 32-bit results and their sign extension, division and remainder by zero, signed and unsigned compares in 64 and 32 bits, loads and stores at the edges of the stack, the heap and the input, calls by offset and by register, and running out of call depth. Each program runs on Charmer's machine, and the result is put to AnTT's kernel as a theorem about svm-antt's machine: it ends this way, with this in `r0`, after exactly this many steps. The kernel agrees or it does not.
 
 A disagreement is a bug in one of the two machines. Charmer cuts the program down to the instructions that matter, asks svm-antt's machine what it computes, and prints both answers side by side. Which machine is wrong is for a person to decide.
 
 Four runs with different seeds, 50,000 programs and 1,278,719 machine steps in all, found no disagreement. The duel itself is tested by planting a mistake: hand the other machine a logical shift where the program has an arithmetic one, and it is caught within a few hundred programs.
+
+**Against the real VM.** With `pip install solders`, which carries the Agave runtime as a library, `charmer duel --real` runs the same kind of programs on Solana's own VM. One million programs, 34,653,363 machine steps: the same end, the same `r0` and the same compute units on every one. The first run found a real mistake that 50,000 agreements with the model had not: the loader refuses a constant shift past the register's width, and `charmer svm` had called such a file well formed. Both now refuse it. A job in CI repeats this on every push.
 
 ### A bar nobody can move
 
@@ -246,6 +248,44 @@ Before it writes the program, Charmer tests the bar itself, exactly and not by s
 The first line is why the constant in the program is not the one in the textbook. A 95 percent Wilson bound is meant to let a screen on its threshold through 2.5 percent of the time. Worked out exactly, it lets 2.64 percent through at 84 cases. So the constant is raised until the worst case, over every sample size checked, is inside the promise. The last line is the limit that matters most, and it is stated in the program's own header: a bar judged once is honest, and a bar judged again after every new case is not.
 
 The statistic is the Wilson score bound, the one `charmer screen` reports, with no floating point. "The lower bound on k of n is at least p0" is exactly `k/n >= p0` and `n (k/n - p0)^2 >= z^2 p0 (1 - p0)`, and with rates in ten-thousandths that is a comparison of whole numbers. So the contract can state it exactly, the program computes it without rounding in anyone's favour, and Charmer checks three ways that they agree: every `ensures` on the compiled bytes, the shipped build against the plain build through the entrypoint, and the program against the same rule worked by hand and against the floating-point interval.
+
+### The docket
+
+`charmer prereg` fixes a rule in bytes. It leaves three holes, and its own tests found two of them: nothing stops a second look, nothing makes a failure public, and someone still reports the counts. The docket closes those three.
+
+It is one Rattle program for Solana, [`src/docket/docket.rt`](src/docket/docket.rt), meant to be deployed once, made final, and used by anyone. A study is an account it owns, opened before the data and never closed, rewritten or reopened.
+
+| Step | Who signs | What becomes permanent |
+|---|---|---|
+| `open` | sponsor and assessor | the protocol's hash, the thresholds, the statistic, every planned look, the deadline |
+| `commit` | sponsor and assessor | for the look that is due, the hash of the sponsor's calls and the hash of the assessor's labels, before either has seen the other's |
+| `judge` | anyone | the program checks both openings against the hashes, **counts them itself**, and applies the rule |
+| `lapse` | anyone, after the deadline | a study that went quiet is marked as one |
+
+```sh
+charmer docket rehearse --look 150/300 --look 150/300 --look 200/400
+```
+
+```
+  on the threshold   a screen exactly at 90% recall meets that half at some look 2.2% of the time, and one exactly at 5% strays 2.15%. The promise is 2.5%. Worked out exactly for these looks.
+                     The textbook statistic would have let 4.28% through, so z squared is 4.7500 and not 3.8416.
+
+  open       2,359 steps. The rule and 3 looks are fixed
+  look 1     both sides seal 450 answers
+             the sponsor now sees the labels and sends perfect calls instead: refused, WrongOpening
+             the program counts 148 of 150 caught, 3 of 300 flagged wrongly, in 9,338 steps: passed
+             judged a second time: refused, WrongState
+```
+
+**Looks are allowed, and paid for.** A study may plan up to four. Three looks with the textbook statistic pass a screen on its threshold 4.28 percent of the time where 2.5 was promised, so the statistic is raised until the chance of passing at *any* look, worked out exactly for those sizes, is inside the promise. `charmer docket read` works it out again from the record alone, so a study opened with a weak statistic is shown as one.
+
+**Nobody reports a count.** Up to 3,000 items a look fit in one transaction with both openings (1,026 bytes of the 1,232 allowed). The two sides' openings carry different tags, so copying the other side's hash gains nothing.
+
+**A failure stays visible.** `charmer docket list` shows every study a key has opened, whatever came of it.
+
+Charmer holds no keys. Each step is written out as an instruction for a wallet to sign.
+
+How it was tested: its contracts on its own bytes; 38 runs by AnTT's kernel on `svm-antt`'s machine; and 1,000 whole studies, 11,378 transactions of 56 kinds, most of them attempts to cheat, run on Charmer's machine and on the real Solana VM with every account compared byte for byte after every step. No difference, and no cheat got through. Changing one instruction of the program at a time shows which mistakes those attacks would miss; that turned up three missing attacks, which were added.
 
 ### Sealed
 
@@ -379,6 +419,8 @@ npm link
 | `charmer duel` | Random sBPF programs on Charmer's machine and on svm-antt's, with AnTT's kernel as referee |
 | `charmer prereg` | Write a pre-registered bar as a Rattle program for Solana, check its bytes, print the hash to publish |
 | `charmer verdict BAR.so` | Judge counts with a compiled bar, in Charmer's machine |
+| `charmer docket` | A public record of what a study promised and what it found, kept by one Rattle program on Solana |
+| `charmer duel --real` | Random sBPF programs on Charmer's machine and on the real Solana VM |
 | `charmer sealed PROGRAM` | Whether the program on chain is the file that was checked, and who can still replace it |
 | `charmer svm FILE.so` | What a program file is, and whether a loader would take it |
 | `charmer solana FILE` | A Rattle file bound for Solana, or an Anchor `.rs` file: what is left unchecked |
@@ -475,7 +517,7 @@ The Rattle community has built a lot in a short time. Charmer is for one gap, an
 
 ## Limits
 
-`charmer bytes` runs a program; it proves nothing. Every ensures holding on a few thousand inputs is not every input, and a function is called with whole numbers in registers, so functions that take accounts, slices or more than five words are reported as not judged. Its machine plays logging, memory copies and abort. A program that reaches a call into another program, an address derivation or a sysvar stops there, and the report says where. It treats the whole input as readable and writable, which the real loader does not. The two builds are compared in the same machine, so a mistake in Charmer's reading of an instruction would hide in both; the machine's own tests pin each rule to `svm-antt`'s model, and `charmer reach` has AnTT's kernel run real programs on `svm-antt`'s machine and agree with it run by run, but neither has been run against Agave or LiteSVM. `charmer prereg` fixes a rule, not the data, and not the number of looks: nothing yet stops the same registration being reported twice, and reported after every new case a screen on its threshold passes about one time in eight. A write-once record on chain is the next piece. Its false-pass promise is worked out exactly for sample sizes up to 3,000 and is the textbook approximation past that. It judges the counts it is given and cannot know whether they are true, so who reports them and how they were counted still has to be settled some other way. It covers one design, a screen judged by recall and stray rate against fixed thresholds, with at most a million cases a side and z squared to four decimal places. It is an example of the method and not a validated statistical plan for a regulated trial. Its program is sBPF v3, which Solana's public clusters did not yet run when this was written, so today it can be registered and checked but deployed only where v3 is live. `charmer duel` is random testing. It found no disagreement in 50,000 programs, which is evidence and not a proof that the machines are the same: it only reaches what its generator happens to make, it skips programs too long for the kernel's step limit, and it plays no syscalls, so calls into the runtime and into other programs are outside it. `charmer reach` proves single runs, by `refl`: it says nothing about inputs it did not run, it covers functions that take whole numbers and make no syscall, and the theorem for every input is still to be stated and proved. `charmer sealed` reads the upgradeable loader and the two fixed loaders, not loader v4, and has been tested against a stand-in node only.
+`charmer bytes` runs a program; it proves nothing. Every ensures holding on a few thousand inputs is not every input, and a function is called with whole numbers in registers, so functions that take accounts, slices or more than five words are reported as not judged. Its machine plays logging, memory copies, hashing, address derivation, the clock, rent and calls to the system program. A program that calls any other program stops there, and the report says where. It treats the whole input as readable and writable, which the real loader does not. The two builds are compared in the same machine, so a mistake in Charmer's reading of an instruction would hide in both; the machine's own tests pin each rule to `svm-antt`'s model, and `charmer reach` has AnTT's kernel run real programs on `svm-antt`'s machine and agree with it run by run, and `charmer duel --real` has run it against the Agave runtime. `charmer prereg` fixes a rule, not the data, and not the number of looks: nothing in it stops the same registration being reported twice, and reported after every new case a screen on its threshold passes about one time in eight. `charmer docket` is the answer to that. Its false-pass promise is worked out exactly for sample sizes up to 3,000 and is the textbook approximation past that. It judges the counts it is given and cannot know whether they are true, so who reports them and how they were counted still has to be settled some other way. It covers one design, a screen judged by recall and stray rate against fixed thresholds, with at most a million cases a side and z squared to four decimal places. It is an example of the method and not a validated statistical plan for a regulated trial. Its program is sBPF v3, which mainnet has accepted since epoch 993 (June 2026). `charmer docket` cannot know who is behind a key: a sponsor and an assessor who collude, or are one person with two keys, can seal whatever they like, and a sponsor can open studies under a key nobody knows is theirs. It proves the order of events and the counting, not that the labels are true. If one side refuses to open, the study lapses and the record does not say whose fault it was. The answers become public when they are judged, in the order of an item list that is not, so a study of people needs its own care over that list. It has not been deployed to a public cluster, audited by anyone else, or reviewed by a statistician or a regulator. `charmer duel` is random testing. It found no disagreement in 50,000 programs, which is evidence and not a proof that the machines are the same: it only reaches what its generator happens to make, it skips programs too long for the kernel's step limit, and it plays no syscalls, so calls into the runtime and into other programs are outside it. `charmer reach` proves single runs, by `refl`: it says nothing about inputs it did not run, it covers functions that take whole numbers and make no syscall, and the theorem for every input is still to be stated and proved. `charmer sealed` reads the upgradeable loader and the two fixed loaders, not loader v4, and has been tested against a stand-in node only.
 
 `charmer solana` on an Anchor file is five patterns matched against the source. It finds those five and nothing else, and a quiet result is not an audit. `charmer token` reads what a mint's rules allow today. It cannot tell a pool from a person among the largest holders, and it knows nothing about liquidity, price or intent.
 

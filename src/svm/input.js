@@ -13,8 +13,8 @@ export function serialize(accounts, data, programId) {
   parts.push(u64(data.length), data, programId); return Buffer.concat(parts);
 }
 /** What the runtime reads back after the program exits: each account's lamports, owner and data. */
-export function readBack(buf) {
+export function readBack(buf, lens) { // lens: each account's length before, when the program may have resized one. Its room was laid out from that
   const n = Number(buf.readBigUInt64LE(0)), out = []; let o = 8;
-  for (let i = 0; i < n; i++) { if (buf[o] !== 0xff) { out.push({ dup: buf[o] }); o += 8; continue; } const len = Number(buf.readBigUInt64LE(o + 80)); out.push({ key: buf.subarray(o + 8, o + 40), owner: Buffer.from(buf.subarray(o + 40, o + 72)), lamports: buf.readBigUInt64LE(o + 72), data: Buffer.from(buf.subarray(o + 88, o + 88 + len)) }); o += 88 + len + REALLOC + ((8 - (len % 8)) % 8) + 8; }
+  for (let i = 0; i < n; i++) { if (buf[o] !== 0xff) { out.push({ dup: buf[o] }); o += 8; continue; } const len = Number(buf.readBigUInt64LE(o + 80)); out.push({ key: buf.subarray(o + 8, o + 40), owner: Buffer.from(buf.subarray(o + 40, o + 72)), lamports: buf.readBigUInt64LE(o + 72), data: Buffer.from(buf.subarray(o + 88, o + 88 + len)) }); const was = lens?.[i] ?? len; if (len > was + REALLOC) throw new Error('an account grew past its room'); o += 88 + was + REALLOC + ((8 - (was % 8)) % 8) + 8; }
   return out;
 }

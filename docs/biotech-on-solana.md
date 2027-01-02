@@ -24,17 +24,19 @@ Trials are meant to say in advance what they will measure and how they will judg
 
 - **A program can be made final.** Remove the upgrade authority and the bytes at an address are the rule for good. `charmer sealed` shows it.
 - **A verdict is cheap.** Each report is one small transaction, so every result, including the failures, can be public.
-- **Its machine has been written down and proved against.** This is the one that is not true elsewhere. Solana's sBPF machine has a machine-checked model (`aeyakovenko/svm-antt`), and Rattle gives a language whose contracts say what a program must compute. So a rule can be stated, compiled, held to its own bytes (`charmer bytes`), run on the proved machine by a proof checker (`charmer reach`), and the second machine that does the checking has itself been set against the first on 50,000 programs (`charmer duel`).
+- **Its machine has been written down and proved against.** This is the one that is not true elsewhere. Solana's sBPF machine has a machine-checked model (`aeyakovenko/svm-antt`), and Rattle gives a language whose contracts say what a program must compute. So a rule can be stated, compiled, held to its own bytes (`charmer bytes`), run on the proved machine by a proof checker (`charmer reach`), and the second machine that does the checking has itself been set against the first on 50,000 programs (`charmer duel`) and against the Agave runtime on a million (`charmer duel --real`).
 - **The people are already there.** The funding and community side of science on Solana exists. What it lacks is the layer that says whether a result cleared the bar it set.
 
 ## What Charmer adds
 
-`charmer prereg` writes the bar as a Rattle program, calibrates its statistic exactly, compiles it, checks the bytes, and prints the hash to publish. `charmer verdict` runs counts through the same bytes. Together with `bytes`, `reach`, `sealed` and `duel`, the chain of custody runs from the sentence a researcher agrees to, down to the instructions a validator executes.
+`charmer docket` is the record itself: one Rattle program where a study is opened before its data, both sides seal their answers before either sees the other's, the program counts them, every planned look is paid for in the statistic, and a study that goes quiet is marked as one. It closes gaps 1 to 5 above for the design it covers.
+
+`charmer prereg` writes a single bar as a Rattle program of its own, calibrates its statistic exactly, compiles it, checks the bytes, and prints the hash to publish. `charmer verdict` runs counts through the same bytes. Together with `bytes`, `reach`, `sealed` and `duel`, the chain of custody runs from the sentence a researcher agrees to, down to the instructions a validator executes.
 
 ## What is not done
 
-- **The data.** The bar judges counts. It cannot know they are true. Signed reports from the source, several independent reporters, or a commitment to the data before it is unblinded are each a way in.
-- **One report.** Nothing on chain yet records that a registration has been judged, so nothing stops a second look. A write-once record is the next piece.
-- **More designs.** One design exists: recall and stray rate against fixed thresholds. Sequential designs that are allowed planned looks, time-to-event outcomes and more than one endpoint are not there.
-- **Mainnet.** The program is sBPF v3, which Solana's public clusters did not run when this was written.
+- **The labels.** The docket counts sealed answers, so counts cannot be misreported, and it still cannot know that a label is right.
+- **Who is who.** The docket needs two signatures and cannot know they are two people. Named labs, a registry of assessor keys, or more than one assessor are each a way in.
+- **More designs.** One design exists: recall and stray rate against fixed thresholds. It may have up to four planned looks. Time-to-event outcomes and more than one endpoint are not there.
+- **Deployment.** Mainnet has accepted sBPF v3 since epoch 993, in June 2026 ([SIMD-0178 status](https://app.vx.tools/simd/178)), so nothing technical is in the way. The program has not been deployed or audited by anyone outside this project.
 - **Standing.** This is a method and a working example. It is not a validated statistical plan for a regulated trial, and nothing here has been reviewed by a regulator.

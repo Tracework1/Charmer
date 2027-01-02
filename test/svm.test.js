@@ -214,7 +214,7 @@ test('reach: AnTT\'s kernel runs the bytes on svm-antt\'s machine and agrees, an
 import { program as duelProgram, mine as duelMine, isaCode, plant, duel, render as renderDuel, listing as duelListing } from '../src/svm/duel.js'; import { rng as seeded } from '../src/svm/bytes.js';
 test('duel: its programs are ones a loader would take, they end, and a seed gives the same ones again', () => {
   const r = seeded(3), again = seeded(3); let ended = 0, faulted = 0, kinds = new Set();
-  for (let i = 0; i < 300; i++) { const g = duelProgram(r), h = duelProgram(again); assert.ok(g.bytes.equals(h.bytes), 'the same seed, the same program'); const code = decodeAll(g.bytes); assert.deepEqual(verify(code).filter(v => !/constant zero/.test(v.why)), [], duelListing(g)); for (const c of code) kinds.add(c.k === 'alu64' || c.k === 'alu32' ? `${c.k}:${c.op}` : c.k);
+  for (let i = 0; i < 300; i++) { const g = duelProgram(r), h = duelProgram(again); assert.ok(g.bytes.equals(h.bytes), 'the same seed, the same program'); const code = decodeAll(g.bytes); assert.deepEqual(verify(code).filter(v => !/constant zero|shifts a/.test(v.why)), [], duelListing(g)); for (const c of code) kinds.add(c.k === 'alu64' || c.k === 'alu32' ? `${c.k}:${c.op}` : c.k);
     const m = duelMine(g); if (!m) continue; m.stat === 'halted' ? ended++ : faulted++; assert.ok(m.steps > 0 && m.steps <= 6000); }
   assert.ok(ended > 100 && faulted > 30, `${ended} ended, ${faulted} faulted`); for (const k of ['alu64:arsh', 'alu32:arsh', 'alu32:add', 'alu64:div', 'alu32:mod', 'jmp', 'jmp32', 'ldx', 'stx', 'st', 'call', 'callx', 'lddw', 'ja']) assert.ok(kinds.has(k), `no ${k} among them`);
 });

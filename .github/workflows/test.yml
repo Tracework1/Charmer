@@ -14,3 +14,16 @@ jobs:
         with:
           node-version: 22
       - run: npm test
+  real-vm:
+    # Charmer's sBPF machine and the docket program, against the Agave runtime itself.
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - run: python3 -m venv .svm && .svm/bin/pip install solders==0.29.0
+      - run: node --test test/real.test.js
+        env:
+          SVM_PYTHON: .svm/bin/python
+          NEED_VM: "1"
