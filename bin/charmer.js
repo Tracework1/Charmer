@@ -35,6 +35,9 @@ const HELP = `charmer: a buddy for the Rattle language
                                 trust: random programs run on both, AnTT's kernel as referee.
                                 --programs N (1000), --seed N, --svm DIR
                                 --real sets it against the real Solana VM instead (pip install solders)
+  charmer twin OLD NEW --idl F  an old Solana program and its new version, on the real Solana VM, sent the same
+                                transactions. Finds the first one where they part. Learns how to use the
+                                program by itself. charmer twin token is the demo; charmer twin help
   charmer docket                a public record of what a study promised and what it found, kept by a
                                 Rattle program on Solana. charmer docket help lists its commands
   charmer prereg                write a pre-registered bar for a screen or a trial as a Rattle program
@@ -132,6 +135,7 @@ switch (cmd) {
     if (antt.why || !svm) { if (outDir) { fs.mkdirSync(`${outDir}/src`, { recursive: true }); fs.writeFileSync(`${outDir}/src/Reach.antt`, m.text); fs.writeFileSync(`${outDir}/src/Lib.antt`, 'pub mod Reach\n'); console.log(R.render(m, null, rest[0])); console.log(`\nWrote ${outDir}/src/Reach.antt. It needs a project file that mounts std, native and svm.`); process.exitCode = 0; break; } fail(R.HOW, 3); }
     try { v = R.check(m, antt, svm, { out: outDir }); } catch (e) { fail(e.message, 3); }
     console.log(json ? JSON.stringify({ ok: v.ok, cases: m.cases, rejected: v.rejected, left: m.left, seconds: v.seconds }, null, 2) : R.render(m, v, rest[0])); process.exitCode = v.ok ? 0 : 1; break; }
+  case 'twin': { const { main } = await import('../src/twin/cli.js'), tty = process.stderr.isTTY; let r; try { r = await main(process.argv.slice(process.argv.indexOf('twin') + 1), tty ? { onBatch: x => process.stderr.write(`\r${x.txs.toLocaleString('en-US')} transactions, ${x.accepted.toLocaleString('en-US')} accepted, ${x.differ} differ `), onMutant: (a, b) => process.stderr.write(`\rmistake ${a} of ${b}                                  `) } : {}); } catch (e) { fail(e.message, /Solana node|no account/.test(e.message) ? 3 : 2); } if (tty) process.stderr.write('\r' + ' '.repeat(70) + '\r'); console.log(r.text); process.exitCode = r.code; break; }
   case 'docket': { // it reads its own flags, before the shared ones are taken
     const { main } = await import('../src/docket/cli.js'); let r; try { r = await main(process.argv.slice(process.argv.indexOf('docket') + 1)); } catch (e) { fail(e.message, /Solana node|no account/.test(e.message) ? 3 : 2); } console.log(r.text); process.exitCode = r.code; break; }
   case 'duel': {

@@ -59,7 +59,7 @@ Both plugins bring the same tools and skill. The agent edits, calls `rattle_next
 
 They work together. Claude or Codex can write the code while Skydive reads you the window, because all of them use the same checks and the same answers.
 
-What was tested: Codex 0.180.0 and Claude Code 2.1.358 install the plugin and connect to all 19 tools, and Codex's own server runs one. The window was used from screenshots and clicks alone. **It hasn't been tried in Skydive itself yet.** If you try it, please tell us how it goes.
+What was tested: Codex 0.180.0 and Claude Code 2.1.358 install the plugin and connected to all 19 tools that Charmer had then, and Codex's own server runs one. The window was used from screenshots and clicks alone. **It hasn't been tried in Skydive itself yet.** If you try it, please tell us how it goes.
 
 ## Catch an edit that weakens a contract
 
@@ -297,6 +297,44 @@ charmer sealed <PROGRAM ADDRESS> --elf program.so
 
 `SEALED` means the program on chain is byte for byte the file that was checked and nobody can change it. `OPEN` names the key that can. `DIFFERS` gives the byte where they part ways. It also reads the deployed code and lists what it asks the runtime for, so a program that calls other programs says so.
 
+### The twin
+
+You have a Solana program, and a new version of it: an upgrade, a faster rewrite, or a port to Rattle. Does it still do the same thing?
+
+```sh
+pip install solders                                    # the real Solana VM, as a library
+charmer twin old.so new.so --idl idl.json              # either can be an address on chain
+charmer twin token                                     # the demo
+```
+
+`charmer twin` sends the same transactions to both, each in its own real Solana VM, and compares everything they leave behind: taken or refused, every account byte, every lamport, and the data returned. All it is given is the interface file, Codama's or Anchor's. Which accounts fit which instruction it learns from what the old program accepts.
+
+Most of it runs in worlds that began as empty accounts, where everything since was written by the old program itself. So a difference found there comes with the whole way to it, cut down to the shortest list of transactions, and anyone can take that way. Differences that need a forged account are kept apart. `--out` keeps each one as a file, and `--replay` sends it again after a fix.
+
+**The demo is SPL Token, written in Rattle.** [`examples/solana/token/token.rt`](examples/solana/token/token.rt) takes the same accounts and the same instruction bytes and gives the same errors. It has 22 of the 25 instructions; the other three answer with return data, which rattlec cannot set yet.
+
+| | SPL Token 3.5.0 | in Rattle |
+|---|---|---|
+| Transfer, compute units | 4,744 | 536 |
+| MintTo | 4,627 | 440 |
+| CloseAccount | 3,048 | 363 |
+
+The middle value over each run, and the middle run of five.
+
+Five runs, 1,003,437 transactions, 207,549 of them accepted: no difference in what either did. When the data is cut short, SPL Token sometimes crashes where this one says InvalidInstruction. Both refuse.
+
+**Would it notice?** Eighteen mistakes a person could make were planted in the Rattle source, one at a time: a frozen account that can receive, a multisig that counts one signer twice, a freeze authority that can bring itself back. One run of 100,000 transactions caught 16. The other two were caught with another seed, and one of those was missed by a third seed, so run more than one. `--mistakes 150` does the same to the compiled bytes: 119 noticed, 12 changed only the wording of a refusal, 19 went unnoticed.
+
+**It was also pointed at p-token**, the official rewrite of SPL Token, in the build LiteSVM carries. Reachable from empty accounts, in up to 300,000 transactions:
+
+- `Revoke`: p-token lets the delegate give up its own approval. SPL Token 3.5.0 wants the owner. p-token's source says this is meant.
+- `SyncNative`: p-token reads a second account as the rent sysvar and refuses any other. SPL Token 3.5.0 ignores it.
+- `UiAmountToAmount`: on a mint with 255 decimals, SPL Token takes "00000" and p-token refuses it.
+
+None of these is a way to take anyone's money. They are what a program that calls the token program could trip over.
+
+Agreement is evidence from transactions, not a proof, and instructions the old program never accepted are listed as not tested. Nobody has audited the Rattle token. Do not hold money in it.
+
 ### What a program file is
 
 ```sh
@@ -419,6 +457,7 @@ npm link
 | `charmer duel` | Random sBPF programs on Charmer's machine and on svm-antt's, with AnTT's kernel as referee |
 | `charmer prereg` | Write a pre-registered bar as a Rattle program for Solana, check its bytes, print the hash to publish |
 | `charmer verdict BAR.so` | Judge counts with a compiled bar, in Charmer's machine |
+| `charmer twin OLD NEW --idl F` | Two versions of a Solana program on the real Solana VM: the first transaction where they part |
 | `charmer docket` | A public record of what a study promised and what it found, kept by one Rattle program on Solana |
 | `charmer duel --real` | Random sBPF programs on Charmer's machine and on the real Solana VM |
 | `charmer sealed PROGRAM` | Whether the program on chain is the file that was checked, and who can still replace it |

@@ -15,3 +15,6 @@ aeyakovenko/svm-antt (src/sBPF/Isa.antt, docs/sBPF.md) and the opcode table in R
   compiled by rattlec 0.4.0 (Apache License 2.0).
 - test/fixtures/bio/*.so and bar.json are examples/bio/bar.rt, compiled by rattlec 0.4.0 (Apache License 2.0).
 - src/docket/docket.so, docket.json and test/fixtures/docket.plain.so are src/docket/docket.rt, compiled by rattlec 0.4.0.
+- examples/solana/token/spl_token.so (SPL Token 3.5.0) and p_token.so (p-token) are the copies LiteSVM carries
+  (github.com/LiteSVM/litesvm, crates/litesvm/src/programs/elf), and idl.json is made from idl.json in
+  github.com/solana-program/token with its descriptions removed. All Apache License 2.0. token.so is token.rt, compiled by rattlec 0.4.0.

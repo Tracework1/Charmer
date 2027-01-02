@@ -1,6 +1,6 @@
 {
   "name": "rattle-charmer",
-  "version": "0.13.0",
+  "version": "0.14.0",
   "description": "Shows what a stated guarantee really allows and whether a change weakened it, for Rattle contracts and for analysis pipelines. Finds counterexamples, works out loop invariants, writes proofs that AnTT checks, measures what a screen catches and how much it flags to do it, and asks whether the thing you are about to build already exists. Live window for Skydive, plugin for Codex and Claude Code, CLI, MCP server and browser page.",
   "type": "module",
   "bin": { "charmer": "bin/charmer.js" },

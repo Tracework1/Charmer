@@ -1,0 +1,55 @@
+// charmer twin: two programs, the same transactions, and where they part.
+import fs from 'node:fs'; import path from 'node:path'; import { fileURLToPath } from 'node:url';
+import { findVm, HOW } from '../svm/agave.js'; import { isAddress } from '../solana/rpc.js'; import { sealed } from '../solana/sealed.js'; import { readIdl, key58, show58 } from './idl.js'; import { twin, sense, play, tell, nameError } from './twin.js'; import { show } from '../svm/isa.js';
+export const TOKEN = fileURLToPath(new URL('../../examples/solana/token/', import.meta.url));
+export const HELP = `charmer twin: you have a Solana program and a new version of it. Do they still do the same thing?
+
+  charmer twin OLD NEW --idl IDL.json
+        OLD and NEW are program files (.so). Either can be the address of a program on chain.
+        IDL.json is the interface: Codama's idl.json, Anchor's target/idl/NAME.json, or rattlec's
+        --idl FILE --idl-format anchor
+
+  Every transaction is sent to both, each in its own real Solana VM, and everything they leave behind
+  is compared: taken or refused, every account byte, every lamport, and the data returned.
+
+  --txs N          transactions to send (50000)          --seed N     other transactions
+  --skip a,b       instructions to leave alone           --only a,b   only these
+  --mistakes N     then plant N wrong instructions in NEW, one at a time, and count how many are noticed
+  --out DIR        write each difference as a file        --replay F   send one such file to both again
+  --id ADDRESS     the address to run them at, if the interface doesn't say
+  --json
+
+  charmer twin token       the demo: SPL Token, and the same program written in Rattle
+  charmer twin p-token     SPL Token, and p-token, the official rewrite of it
+
+Needs the real Solana VM: pip install solders (then SVM_PYTHON=path/to/python).
+Exits with 1 if they behave differently. Agreement is evidence from transactions, not a proof.`;
+function flags(a) { const f = { _: [] }; for (let i = 0; i < a.length; i++) { if (!a[i].startsWith('--')) { f._.push(a[i]); continue; } const k = a[i].slice(2); if (k === 'json') { f.json = true; continue; } if (!['txs', 'seed', 'skip', 'only', 'mistakes', 'out', 'replay', 'id', 'idl'].includes(k)) throw new Error(`there is no --${k}. charmer twin help lists what there is`); if (a[i + 1] === undefined) throw new Error(`--${k} needs a value`); f[k] = a[++i]; } return f; }
+const whole = (v, name, d, max = 1e8) => { if (v === undefined) return d; const n = Number(v); if (!Number.isInteger(n) || n < 0 || n > max) throw new Error(`--${name} is a whole number, got ${v}`); return n; };
+async function program(x, o) { if (fs.existsSync(x)) return { bytes: fs.readFileSync(x), name: path.basename(x) }; if (!isAddress(x)) throw new Error(`there is no file ${x}, and it is not a Solana address either`); const r = await sealed(x, o); return { bytes: r.file, name: `${x.slice(0, 6)}… on chain`, address: x }; }
+const list = (idl, v, name) => { const ask = v.split(',').map(s => s.trim()).filter(Boolean), known = new Map(idl.instructions.map(i => [i.name.toLowerCase().replace(/_/g, ''), i.name])); return new Set(ask.map(a => known.get(a.toLowerCase().replace(/_/g, '')) ?? (() => { throw new Error(`--${name}: the interface has no instruction called ${a}. It has ${idl.instructions.map(i => i.name).join(', ')}`); })())); };
+const freeze = (o, f) => ({ made: 'charmer twin', why: f.why, instruction: f.ix, old: f.old, new: f.new, fromEmptyAccounts: f.grown, id: show58(o.id), slot: f.life.slot, accounts: f.life.accounts.map(a => ({ key: a.key, kind: a.kind, lamports: String(a.lamports), owner: a.owner, data: Buffer.from(a.data).toString('base64') })), steps: f.life.steps.map(s => ({ ix: s.ix, name: s.name, data: s.data.toString('base64'), metas: s.metas })) });
+const thaw = j => ({ slot: j.slot, accounts: j.accounts.map(a => ({ ...a, lamports: BigInt(a.lamports), data: Buffer.from(a.data, 'base64') })), steps: j.steps.map(s => ({ ...s, data: Buffer.from(s.data, 'base64') })) });
+export async function main(argv, o = {}) {
+  const f = flags(argv); if (f._[0] === 'help' || (!f._.length && !f.replay)) return { text: HELP, code: f._.length ? 0 : 2 };
+  let demo = null; if (f._.length === 1 && ['token', 'p-token'].includes(f._[0]) && !fs.existsSync(f._[0])) { demo = f._[0]; f._ = [path.join(TOKEN, 'spl_token.so'), path.join(TOKEN, demo === 'token' ? 'token.so' : 'p_token.so')]; f.idl ??= path.join(TOKEN, 'idl.json'); f.skip ??= `batch,withdrawExcessLamports,unwrapLamports${demo === 'token' ? ',getAccountDataSize,amountToUiAmount,uiAmountToAmount' : ''}`; }
+  if (f._.length !== 2) throw new Error('give two programs: the old one, then the new one'); if (!f.idl) throw new Error('--idl is missing: the interface file says what an instruction and an account look like. charmer twin help says where to get one');
+  const idl = readIdl(fs.readFileSync(f.idl, 'utf8')), left = f.only ? new Set(idl.instructions.map(i => i.name).filter(n => !list(idl, f.only, 'only').has(n))) : f.skip ? list(idl, f.skip, 'skip') : new Set(); idl.left = idl.instructions.filter(i => left.has(i.name)).map(i => ({ name: i.name, disc: i.args[0]?.type.k === 'const' ? i.args[0].type.bytes : null })); idl.instructions = idl.instructions.filter(i => !left.has(i.name)); if (!idl.instructions.length) throw new Error('that leaves no instructions to send');
+  const [a, b] = [await program(f._[0], { ...o, keep: true }), await program(f._[1], { ...o, keep: true })], id = f.id ?? a.address ?? idl.address; if (!id) throw new Error('the interface does not give the program an address. Give one with --id'); const vm = o.vm ?? findVm(); if (!vm) throw new Error(HOW);
+  const job = { old: a.bytes, new: b.bytes, idl, id: key58(id), txs: whole(f.txs, 'txs', 50000), seed: whole(f.seed, 'seed', 1), onBatch: o.onBatch, onMutant: o.onMutant };
+  if (f.replay) { const j = JSON.parse(fs.readFileSync(f.replay, 'utf8')); if (j.made !== 'charmer twin') throw new Error(`${f.replay} is not a difference charmer twin wrote`); const life = thaw(j); life.steps.forEach(s => { s.ix = idl.instructions.findIndex(i => i.name === s.name); }); if (life.steps.some(s => s.ix < 0)) throw new Error(`${f.replay} uses an instruction this interface doesn't have, or that was skipped`); const rows = play(vm, job, [life])[0], last = rows.at(-1), differ = !!last[4] && last[4] !== 'error', r = { differ, steps: rows.length, old: nameError(idl, last[0]), new: nameError(idl, last[1]), why: last[4] }; return { text: f.json ? JSON.stringify(r, null, 2) : differ ? `STILL DIFFERENT\n\n${tell(job, { ...j, ix: j.instruction, life, old: r.old, new: r.new, why: last[4], detail: last[5] })}` : `THE SAME NOW  ${rows.length} step${rows.length === 1 ? '' : 's'}, and both ended alike: ${r.old}`, code: differ ? 1 : 0 }; }
+  const r = twin(vm, job); r.names = [a.name, b.name]; r.left = [...left]; if (f.mistakes) r.sense = await sense(vm, { ...job, count: whole(f.mistakes, 'mistakes', 100, 5000), lives: Math.max(1500, Math.min(20000, Math.round(job.txs / 6))) });
+  if (f.out && r.found.length) { fs.mkdirSync(f.out, { recursive: true }); r.found.forEach((x, i) => { x.file = path.join(f.out, `${String(i + 1).padStart(2, '0')}-${x.ix}-${x.why}.json`); fs.writeFileSync(x.file, JSON.stringify(freeze(job, x), null, 2)); }); }
+  const data = { ...r, found: r.found.map(x => ({ ...freeze(job, x), times: x.times, file: x.file, story: tell(job, x) })) }; return { text: f.json ? JSON.stringify(data, null, 2) : render(r, job, demo), code: r.found.length ? 1 : 0, data };
+}
+const n = x => x.toLocaleString('en-US');
+export function render(r, job, demo) {
+  const out = [`${r.found.length ? 'DIFFERENT' : 'THE SAME'}  ${r.names[0]} and ${r.names[1]}, as ${r.id}`, '', `  ${n(r.txs)} transactions sent to both on the real Solana VM (solders ${r.version}), ${n(r.accepted)} of them accepted by the old one`, `  ${n(r.grown)} among accounts it built itself, starting from empty ones. ${n(r.forged)} with something forged`]; const never = r.instructions.filter(g => !g.accepted);
+  const w = Math.max(...r.instructions.map(g => g.name.length)) + 2; out.push('', `  ${'instruction'.padEnd(w)}${'sent'.padStart(9)}${'accepted'.padStart(10)}${'compute, old and new'.padStart(24)}`); for (const g of r.instructions) out.push(`  ${g.name.padEnd(w)}${n(g.sent).padStart(9)}${n(g.accepted).padStart(10)}${(g.cuOld === null ? '-' : `${n(g.cuOld)} -> ${n(g.cuNew)}`).padStart(24)}${g.differ ? `   ${n(g.differ)} differ` : ''}`);
+  if (never.length) out.push('', `  NOT TESTED  ${never.map(g => g.name).join(', ')}: the old program never accepted one, so nothing is known about what these do. More --txs may get there`); if (r.left.length) out.push('', `  left out    ${r.left.join(', ')}`); if (r.skipped.length) out.push('', `  not sent    ${r.skipped.map(s => `${s.name} (${s.why})`).join(', ')}`);
+  const real = r.found.filter(f => f.grown), forged = r.found.filter(f => !f.grown); if (real.length) { out.push('', `REACHABLE  ${real.length} difference${real.length > 1 ? 's' : ''} anyone can get to, starting from empty accounts:`); for (const f of real) out.push('', tell(job, f).replace(/^/gm, '  ') + `\n    seen ${n(f.times)} time${f.times > 1 ? 's' : ''}${f.file ? `, kept in ${f.file}` : ''}`); }
+  if (forged.length) { out.push('', `FORGED     ${forged.length} where an account was made up or altered. They matter only if such an account can exist${forged.length > 6 ? '. The six commonest' : ''}:`); for (const f of forged.slice(0, 6)) out.push('', tell(job, f).replace(/^/gm, '  ') + `\n    seen ${n(f.times)} time${f.times > 1 ? 's' : ''}${f.file ? `, kept in ${f.file}` : ''}`); }
+  const words = Object.values(r.wording), total = words.reduce((a, b) => a + b.times, 0); if (total) { out.push('', `WORDING    both refused but for different reasons ${n(total)} times. Nothing moved. The commonest:`); for (const x of words.sort((a, b) => b.times - a.times).slice(0, 5)) out.push(`  ${x.ix}: ${x.old} / ${x.new}  (${n(x.times)})`); }
+  if (r.sense) { const s = r.sense; out.push('', `WOULD IT NOTICE?`); if (s.why) out.push(`  ${s.why}`); else { out.push(`  ${n(s.planted)} mistakes planted in the new program, one instruction each, where ${n(s.txs)} of these transactions reach (${n(s.ran)} of its ${n(s.instructions)} instructions run)`, `  ${n(s.caught)} noticed, ${n(s.worded)} changed only the reason for a refusal, ${n(s.refused)} no longer loaded, ${n(s.missed.length)} went unnoticed`); if (s.missed.length) out.push(`  Unnoticed means the change can't matter or these transactions don't show it. ${s.missed.slice(0, 6).map(m => `${m.fn ?? '?'} ${m.pc}: ${show(m.was)} -> ${show(m.now)}`).join('; ')}`); } }
+  out.push('', `${r.seconds.toFixed(1)} s, seed ${r.seed}. ${r.found.length ? '' : 'The same on these transactions. That is evidence, not a proof.'}`.trim()); if (demo === 'token') out.push('The Rattle token is an example. Nobody has audited it. Do not hold money in it.'); return out.join('\n');
+}

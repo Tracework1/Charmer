@@ -1,0 +1,901 @@
+#![dialect(Rust)]
+//! SPL Token, in Rattle: the same accounts, the same instruction bytes, the
+//! same errors, at a fraction of the compute.
+//!
+//! Every instruction of SPL Token except the three that answer with return
+//! data (GetAccountDataSize, AmountToUiAmount, UiAmountToAmount), which
+//! rattlec cannot set yet. Those are refused, never guessed at.
+//!
+//! It was held against the real SPL Token with `charmer twin`. That is
+//! evidence and not a proof, and nobody has audited this. Do not deploy it
+//! to hold anyone's money.
+
+use sol::{load_u32, load_u64, load_u8, log, memcpy, rent_minimum, store_u32, store_u64, store_u8};
+
+// An account's header, from the address the runtime puts it at.
+const SIGNER: u64 = 1;
+const KEY: u64 = 8;
+const OWNER: u64 = 40;
+const LAMPORTS: u64 = 72;
+const LEN: u64 = 80;
+const DATA: u64 = 88;
+const ROOM: u64 = 10_240;
+// Where each account's header is, one word each, in the heap.
+const TABLE: u64 = 0x3_0000_0000;
+const MOST_ACCOUNTS: u64 = 255;
+const MATCHED: u64 = 0x3_0000_1000;
+
+// A mint: 82 bytes.
+const MINT_LEN: u64 = 82;
+const M_AUTHORITY: u64 = DATA;
+const M_SUPPLY: u64 = DATA + 36;
+const M_DECIMALS: u64 = DATA + 44;
+const M_READY: u64 = DATA + 45;
+const M_FREEZER: u64 = DATA + 46;
+
+// A token account: 165 bytes.
+const TOKEN_LEN: u64 = 165;
+const T_MINT: u64 = DATA;
+const T_OWNER: u64 = DATA + 32;
+const T_AMOUNT: u64 = DATA + 64;
+const T_DELEGATE: u64 = DATA + 72;
+const T_STATE: u64 = DATA + 108;
+const T_NATIVE: u64 = DATA + 109;
+const T_RESERVE: u64 = DATA + 113;
+const T_DELEGATED: u64 = DATA + 121;
+const T_CLOSER: u64 = DATA + 129;
+const READY: u64 = 1;
+const FROZEN: u64 = 2;
+
+// A multisig: 355 bytes.
+const MULTI_LEN: u64 = 355;
+const S_M: u64 = DATA;
+const S_N: u64 = DATA + 1;
+const S_READY: u64 = DATA + 2;
+const S_KEYS: u64 = DATA + 3;
+const MOST_SIGNERS: u64 = 11;
+
+// The errors SPL Token gives. Custom error 0 has a number of its own.
+const NOT_RENT_EXEMPT: u64 = 1 << 32;
+const INSUFFICIENT_FUNDS: u64 = 1;
+const INVALID_MINT: u64 = 2;
+const MINT_MISMATCH: u64 = 3;
+const OWNER_MISMATCH: u64 = 4;
+const FIXED_SUPPLY: u64 = 5;
+const ALREADY_IN_USE: u64 = 6;
+const BAD_PROVIDED: u64 = 7;
+const BAD_REQUIRED: u64 = 8;
+const NATIVE_NOT_SUPPORTED: u64 = 10;
+const HAS_BALANCE: u64 = 11;
+const INVALID_INSTRUCTION: u64 = 12;
+const INVALID_STATE: u64 = 13;
+const OVERFLOW: u64 = 14;
+const KIND_NOT_SUPPORTED: u64 = 15;
+const CANNOT_FREEZE: u64 = 16;
+const ACCOUNT_FROZEN: u64 = 17;
+const DECIMALS_MISMATCH: u64 = 18;
+const NON_NATIVE: u64 = 19;
+const INVALID_ARGUMENT: u64 = 2 << 32;
+const INVALID_DATA: u64 = 4 << 32;
+const WRONG_PROGRAM: u64 = 7 << 32;
+const NO_SIGNATURE: u64 = 8 << 32;
+const UNINITIALIZED: u64 = 10 << 32;
+const NOT_ENOUGH: u64 = 11 << 32;
+
+// ---- the arithmetic, where the money is ----
+
+/// Can `amount` leave a balance of `have`?
+fn covers(have: u64, amount: u64) -> bool
+    ensures exact { result == (amount <= have) }
+{
+    amount <= have
+}
+
+/// What is left of `have`.
+fn debit(have: u64, amount: u64) -> u64
+    requires covered { amount <= have }
+    ensures nothing_lost { result + amount == have }
+{
+    have - amount
+}
+
+/// Would `have` still fit in 64 bits with `amount` more?
+fn fits(have: u64, amount: u64) -> bool
+    ensures exact { result == (have + amount <= 18_446_744_073_709_551_615) }
+{
+    amount <= 18_446_744_073_709_551_615 - have
+}
+
+/// What `have` becomes.
+fn credit(have: u64, amount: u64) -> u64
+    requires roomy { amount <= 18_446_744_073_709_551_615 - have }
+    ensures nothing_made { result - amount == have }
+    ensures never_less { result >= have }
+{
+    have + amount
+}
+
+// ---- accounts ----
+
+fn key_eq(a: u64, b: u64) -> bool {
+    load_u64(a) == load_u64(b)
+        && load_u64(a + 8) == load_u64(b + 8)
+        && load_u64(a + 16) == load_u64(b + 16)
+        && load_u64(a + 24) == load_u64(b + 24)
+}
+
+fn zero_key(a: u64) -> bool {
+    load_u64(a) == 0 && load_u64(a + 8) == 0 && load_u64(a + 16) == 0 && load_u64(a + 24) == 0
+}
+
+fn native_mint() -> u64 {
+    b"\x06\x9b\x88\x57\xfe\xab\x81\x84\xfb\x68\x7f\x63\x46\x18\xc0\x35\xda\xc4\x39\xdc\x1a\xeb\x3b\x55\x98\xa0\xf0\x00\x00\x00\x00\x01".as_ptr()
+}
+
+fn incinerator() -> u64 {
+    b"\x00\x33\x90\x72\x8d\x34\x11\x60\x79\xbd\xc9\x11\xbf\xff\x00\xdb\xd4\x4d\x2e\xcd\xcc\xf7\x9c\xa6\xe1\x00\x38\xe1\x00\x00\x00\x00".as_ptr()
+}
+
+fn rent_sysvar() -> u64 {
+    b"\x06\xa7\xd5\x17\x19\x2c\x5c\x51\x21\x8c\xc9\x4c\x3d\x4a\xf1\x7f\x58\xda\xee\x08\x9b\xa1\xfd\x44\xe3\xdb\xd9\x8a\x00\x00\x00\x00".as_ptr()
+}
+
+/// Notes where every account is and gives the address of the instruction data's length.
+fn walk(input: u64) -> u64 {
+    let count = load_u64(input);
+    let mut at = input + 8;
+    for i in 0..count {
+        let dup = load_u8(at) as u64;
+        if dup == 255 {
+            if i < MOST_ACCOUNTS {
+                store_u64(TABLE + 8 * i, at);
+            }
+            at = ((at + DATA + load_u64(at + LEN) + ROOM + 7) & !7) + 8;
+        } else {
+            if i < MOST_ACCOUNTS {
+                store_u64(TABLE + 8 * i, load_u64(TABLE + 8 * dup));
+            }
+            at += 8;
+        }
+    }
+    at
+}
+
+fn acc(i: u64) -> u64 {
+    load_u64(TABLE + 8 * i)
+}
+
+/// A well formed, initialized token account, or why not.
+fn token_ok(a: u64) -> u64 {
+    if load_u64(a + LEN) != TOKEN_LEN {
+        return INVALID_DATA;
+    }
+    let state = load_u8(a + T_STATE) as u64;
+    if load_u32(a + T_DELEGATE) > 1 || state > FROZEN || load_u32(a + T_NATIVE) > 1 || load_u32(a + T_CLOSER) > 1 {
+        return INVALID_DATA;
+    }
+    if state == 0 { UNINITIALIZED } else { 0 }
+}
+
+/// The same for an account that is about to become one: it must be blank.
+fn token_blank(a: u64) -> u64 {
+    let e = token_ok(a);
+    if e == UNINITIALIZED {
+        0
+    } else if e == 0 {
+        ALREADY_IN_USE
+    } else {
+        e
+    }
+}
+
+fn mint_ok(a: u64) -> u64 {
+    if load_u64(a + LEN) != MINT_LEN {
+        return INVALID_DATA;
+    }
+    let ready = load_u8(a + M_READY);
+    if load_u32(a + M_AUTHORITY) > 1 || ready > 1 || load_u32(a + M_FREEZER) > 1 {
+        return INVALID_DATA;
+    }
+    if ready == 0 { UNINITIALIZED } else { 0 }
+}
+
+fn frozen(a: u64) -> bool {
+    load_u8(a + T_STATE) as u64 == FROZEN
+}
+
+fn native(a: u64) -> bool {
+    load_u32(a + T_NATIVE) == 1
+}
+
+/// Nobody can sign for these two, so anyone may sweep what they hold.
+fn nobodys(a: u64) -> bool {
+    zero_key(a + T_OWNER) || key_eq(a + T_OWNER, incinerator())
+}
+
+fn ours(a: u64, program: u64) -> bool {
+    key_eq(a + OWNER, program)
+}
+
+/// Writes `key` as an optional key that is there.
+fn set_some(at: u64, key: u64) {
+    store_u32(at, 1);
+    memcpy(at + 4, key, 32);
+}
+
+/// Did `expected` agree to this? `who` signs, or is a multisig and enough of its keys do.
+fn agreed(expected: u64, who: u64, from: u64, count: u64, program: u64) -> u64 {
+    if !key_eq(expected, who + KEY) {
+        return OWNER_MISMATCH;
+    }
+    if load_u64(who + LEN) != MULTI_LEN || !ours(who, program) {
+        return if load_u8(who + SIGNER) == 0 { NO_SIGNATURE } else { 0 };
+    }
+    let ready = load_u8(who + S_READY);
+    if ready > 1 {
+        return INVALID_DATA;
+    }
+    if ready == 0 {
+        return UNINITIALIZED;
+    }
+    let n = load_u8(who + S_N) as u64;
+    // No multisig this program made has more than eleven keys.
+    if n > MOST_SIGNERS && from < count {
+        return INVALID_DATA;
+    }
+    for j in 0..MOST_SIGNERS {
+        store_u8(MATCHED + j, 0);
+    }
+    let mut signed = 0;
+    for i in from..count {
+        let s = acc(i);
+        for j in 0..n {
+            if load_u8(MATCHED + j) == 0 && key_eq(who + S_KEYS + 32 * j, s + KEY) {
+                if load_u8(s + SIGNER) == 0 {
+                    return NO_SIGNATURE;
+                }
+                store_u8(MATCHED + j, 1);
+                signed += 1;
+            }
+        }
+    }
+    if signed < load_u8(who + S_M) as u64 { NO_SIGNATURE } else { 0 }
+}
+
+// ---- instructions ----
+
+/// The optional key at `at`, with `left` bytes of data from there: is it well formed?
+fn option_ok(at: u64, left: u64) -> bool {
+    if left == 0 {
+        return false;
+    }
+    let tag = load_u8(at);
+    tag == 0 || tag == 1 && left >= 33
+}
+
+fn exempt(a: u64) -> bool {
+    load_u64(a + LAMPORTS) >= rent_minimum(load_u64(a + LEN))
+}
+
+/// data: decimals, authority, optional freeze authority.
+fn init_mint(count: u64, d: u64, n: u64, sysvar: bool) -> u64 {
+    if n < 34 || !option_ok(d + 34, n - 34) {
+        return INVALID_INSTRUCTION;
+    }
+    if count < 1 || sysvar && count < 2 {
+        return NOT_ENOUGH;
+    }
+    let mint = acc(0);
+    if sysvar && !key_eq(acc(1) + KEY, rent_sysvar()) {
+        return INVALID_ARGUMENT;
+    }
+    let e = mint_ok(mint);
+    if e == 0 {
+        return ALREADY_IN_USE;
+    }
+    if e != UNINITIALIZED {
+        return e;
+    }
+    if !exempt(mint) {
+        return NOT_RENT_EXEMPT;
+    }
+    set_some(mint + M_AUTHORITY, d + 2);
+    store_u8(mint + M_DECIMALS, load_u8(d + 1));
+    store_u8(mint + M_READY, 1);
+    if load_u8(d + 34) == 1 {
+        set_some(mint + M_FREEZER, d + 35);
+    } else {
+        store_u32(mint + M_FREEZER, 0);
+    }
+    0
+}
+
+/// `owner` is the address of the new owner's key, or 0 when it is the third account.
+fn init_token(count: u64, owner: u64, sysvar: bool, program: u64) -> u64 {
+    let named = if owner == 0 { 1 } else { 0 };
+    let extra = if sysvar { 1 } else { 0 };
+    if count < 2 + named + extra {
+        return NOT_ENOUGH;
+    }
+    let a = acc(0);
+    let mint = acc(1);
+    let who = if owner == 0 { acc(2) + KEY } else { owner };
+    if sysvar && !key_eq(acc(2 + named) + KEY, rent_sysvar()) {
+        return INVALID_ARGUMENT;
+    }
+    let e = token_blank(a);
+    if e != 0 {
+        return e;
+    }
+    if !exempt(a) {
+        return NOT_RENT_EXEMPT;
+    }
+    let wrapped = key_eq(mint + KEY, native_mint());
+    if !wrapped {
+        if !ours(mint, program) {
+            return WRONG_PROGRAM;
+        }
+        if mint_ok(mint) != 0 {
+            return INVALID_MINT;
+        }
+    }
+    memcpy(a + T_MINT, mint + KEY, 32);
+    memcpy(a + T_OWNER, who, 32);
+    store_u32(a + T_CLOSER, 0);
+    store_u32(a + T_DELEGATE, 0);
+    store_u64(a + T_DELEGATED, 0);
+    store_u8(a + T_STATE, READY as u8);
+    if wrapped {
+        let reserve = rent_minimum(TOKEN_LEN);
+        store_u32(a + T_NATIVE, 1);
+        store_u64(a + T_RESERVE, reserve);
+        store_u64(a + T_AMOUNT, debit(load_u64(a + LAMPORTS), reserve));
+    } else {
+        store_u32(a + T_NATIVE, 0);
+        store_u64(a + T_AMOUNT, 0);
+    }
+    0
+}
+
+fn init_multisig(count: u64, d: u64, n: u64, sysvar: bool) -> u64 {
+    if n < 2 {
+        return INVALID_INSTRUCTION;
+    }
+    let first = if sysvar { 2 } else { 1 };
+    if count < first {
+        return NOT_ENOUGH;
+    }
+    let a = acc(0);
+    if sysvar && !key_eq(acc(1) + KEY, rent_sysvar()) {
+        return INVALID_ARGUMENT;
+    }
+    if load_u64(a + LEN) != MULTI_LEN || load_u8(a + S_READY) > 1 {
+        return INVALID_DATA;
+    }
+    if load_u8(a + S_READY) == 1 {
+        return ALREADY_IN_USE;
+    }
+    if !exempt(a) {
+        return NOT_RENT_EXEMPT;
+    }
+    let signers = count - first;
+    let m = load_u8(d + 1) as u64;
+    if signers == 0 || signers > MOST_SIGNERS {
+        return BAD_PROVIDED;
+    }
+    if m == 0 || m > MOST_SIGNERS {
+        return BAD_REQUIRED;
+    }
+    store_u8(a + S_M, m as u8);
+    store_u8(a + S_N, signers as u8);
+    store_u8(a + S_READY, 1);
+    for i in 0..signers {
+        memcpy(a + S_KEYS + 32 * i, acc(first + i) + KEY, 32);
+    }
+    0
+}
+
+/// The mint a checked instruction names: the right one, whole, and with these decimals.
+fn mint_matches(mint: u64, token: u64, decimals: u64) -> u64 {
+    if !key_eq(mint + KEY, token + T_MINT) {
+        return MINT_MISMATCH;
+    }
+    let e = mint_ok(mint);
+    if e != 0 {
+        return e;
+    }
+    if load_u8(mint + M_DECIMALS) as u64 != decimals { DECIMALS_MISMATCH } else { 0 }
+}
+
+// `checked` is 1 when the instruction names the mint and its decimals, and 0 when it doesn't.
+fn transfer(count: u64, amount: u64, checked: u64, decimals: u64, program: u64) -> u64 {
+    if count < 3 + checked {
+        return NOT_ENOUGH;
+    }
+    let from = acc(0);
+    let to = acc(1 + checked);
+    let who = acc(2 + checked);
+    let mut e = token_ok(from);
+    if e != 0 {
+        return e;
+    }
+    e = token_ok(to);
+    if e != 0 {
+        return e;
+    }
+    if frozen(from) || frozen(to) {
+        return ACCOUNT_FROZEN;
+    }
+    let have = load_u64(from + T_AMOUNT);
+    if !covers(have, amount) {
+        return INSUFFICIENT_FUNDS;
+    }
+    if !key_eq(from + T_MINT, to + T_MINT) {
+        return MINT_MISMATCH;
+    }
+    if checked == 1 {
+        e = mint_matches(acc(1), from, decimals);
+        if e != 0 {
+            return e;
+        }
+    }
+    let itself = from == to;
+    if load_u32(from + T_DELEGATE) == 1 && key_eq(who + KEY, from + T_DELEGATE + 4) {
+        e = agreed(from + T_DELEGATE + 4, who, 3 + checked, count, program);
+        if e != 0 {
+            return e;
+        }
+        e = spend_allowance(from, amount, itself);
+        if e != 0 {
+            return e;
+        }
+    } else {
+        e = agreed(from + T_OWNER, who, 3 + checked, count, program);
+        if e != 0 {
+            return e;
+        }
+    }
+    // Nothing would be written, so the runtime would not catch a foreign account.
+    if (itself || amount == 0) && (!ours(from, program) || !ours(to, program)) {
+        return WRONG_PROGRAM;
+    }
+    if itself {
+        return 0;
+    }
+    let held = load_u64(to + T_AMOUNT);
+    if !fits(held, amount) {
+        return OVERFLOW;
+    }
+    store_u64(from + T_AMOUNT, debit(have, amount));
+    store_u64(to + T_AMOUNT, credit(held, amount));
+    if native(from) {
+        let a = load_u64(from + LAMPORTS);
+        let b = load_u64(to + LAMPORTS);
+        if !covers(a, amount) || !fits(b, amount) {
+            return OVERFLOW;
+        }
+        store_u64(from + LAMPORTS, debit(a, amount));
+        store_u64(to + LAMPORTS, credit(b, amount));
+    }
+    0
+}
+
+/// A delegate moves at most what it was allowed, and is forgotten when that runs out.
+fn spend_allowance(from: u64, amount: u64, only_check: bool) -> u64 {
+    let allowed = load_u64(from + T_DELEGATED);
+    if !covers(allowed, amount) {
+        return INSUFFICIENT_FUNDS;
+    }
+    if !only_check {
+        let left = debit(allowed, amount);
+        store_u64(from + T_DELEGATED, left);
+        if left == 0 {
+            store_u32(from + T_DELEGATE, 0);
+        }
+    }
+    0
+}
+
+fn approve(count: u64, amount: u64, checked: u64, decimals: u64, program: u64) -> u64 {
+    if count < 3 + checked {
+        return NOT_ENOUGH;
+    }
+    let from = acc(0);
+    let mut e = token_ok(from);
+    if e != 0 {
+        return e;
+    }
+    if frozen(from) {
+        return ACCOUNT_FROZEN;
+    }
+    if checked == 1 {
+        e = mint_matches(acc(1), from, decimals);
+        if e != 0 {
+            return e;
+        }
+    }
+    e = agreed(from + T_OWNER, acc(2 + checked), 3 + checked, count, program);
+    if e != 0 {
+        return e;
+    }
+    set_some(from + T_DELEGATE, acc(1 + checked) + KEY);
+    store_u64(from + T_DELEGATED, amount);
+    0
+}
+
+fn revoke(count: u64, program: u64) -> u64 {
+    if count < 1 {
+        return NOT_ENOUGH;
+    }
+    let from = acc(0);
+    let mut e = token_ok(from);
+    if e != 0 {
+        return e;
+    }
+    if count < 2 {
+        return NOT_ENOUGH;
+    }
+    if frozen(from) {
+        return ACCOUNT_FROZEN;
+    }
+    e = agreed(from + T_OWNER, acc(1), 2, count, program);
+    if e != 0 {
+        return e;
+    }
+    store_u32(from + T_DELEGATE, 0);
+    store_u64(from + T_DELEGATED, 0);
+    0
+}
+
+/// data: which authority, then the new one, if any.
+fn set_authority(count: u64, d: u64, n: u64, program: u64) -> u64 {
+    if n < 2 || load_u8(d + 1) > 3 || !option_ok(d + 2, n - 2) {
+        return INVALID_INSTRUCTION;
+    }
+    if count < 2 {
+        return NOT_ENOUGH;
+    }
+    let kind = load_u8(d + 1) as u64;
+    let some = load_u8(d + 2) == 1;
+    let a = acc(0);
+    let who = acc(1);
+    let len = load_u64(a + LEN);
+    let mut e = 0;
+    if len == TOKEN_LEN {
+        e = token_ok(a);
+        if e != 0 {
+            return e;
+        }
+        if frozen(a) {
+            return ACCOUNT_FROZEN;
+        }
+        if kind == 2 {
+            e = agreed(a + T_OWNER, who, 2, count, program);
+            if e != 0 {
+                return e;
+            }
+            if !some {
+                return INVALID_INSTRUCTION;
+            }
+            memcpy(a + T_OWNER, d + 3, 32);
+            store_u32(a + T_DELEGATE, 0);
+            store_u64(a + T_DELEGATED, 0);
+            if native(a) {
+                store_u32(a + T_CLOSER, 0);
+            }
+            return 0;
+        }
+        if kind != 3 {
+            return KIND_NOT_SUPPORTED;
+        }
+        e = agreed(closer_of(a), who, 2, count, program);
+        if e != 0 {
+            return e;
+        }
+        replace(a + T_CLOSER, some, d + 3);
+        return 0;
+    }
+    if len != MINT_LEN {
+        return INVALID_ARGUMENT;
+    }
+    e = mint_ok(a);
+    if e != 0 {
+        return e;
+    }
+    if kind > 1 {
+        return KIND_NOT_SUPPORTED;
+    }
+    let at = if kind == 0 { a + M_AUTHORITY } else { a + M_FREEZER };
+    // Once given up, neither can be taken back.
+    if load_u32(at) == 0 {
+        return if kind == 0 { FIXED_SUPPLY } else { CANNOT_FREEZE };
+    }
+    e = agreed(at + 4, who, 2, count, program);
+    if e != 0 {
+        return e;
+    }
+    replace(at, some, d + 3);
+    0
+}
+
+fn replace(at: u64, some: bool, key: u64) {
+    if some {
+        set_some(at, key);
+    } else {
+        store_u32(at, 0);
+    }
+}
+
+fn closer_of(a: u64) -> u64 {
+    if load_u32(a + T_CLOSER) == 1 { a + T_CLOSER + 4 } else { a + T_OWNER }
+}
+
+fn mint_to(count: u64, amount: u64, checked: u64, decimals: u64, program: u64) -> u64 {
+    if count < 3 {
+        return NOT_ENOUGH;
+    }
+    let mint = acc(0);
+    let to = acc(1);
+    let mut e = token_ok(to);
+    if e != 0 {
+        return e;
+    }
+    if frozen(to) {
+        return ACCOUNT_FROZEN;
+    }
+    if native(to) {
+        return NATIVE_NOT_SUPPORTED;
+    }
+    if !key_eq(mint + KEY, to + T_MINT) {
+        return MINT_MISMATCH;
+    }
+    e = mint_ok(mint);
+    if e != 0 {
+        return e;
+    }
+    if checked == 1 && load_u8(mint + M_DECIMALS) as u64 != decimals {
+        return DECIMALS_MISMATCH;
+    }
+    if load_u32(mint + M_AUTHORITY) == 0 {
+        return FIXED_SUPPLY;
+    }
+    e = agreed(mint + M_AUTHORITY + 4, acc(2), 3, count, program);
+    if e != 0 {
+        return e;
+    }
+    if amount == 0 && (!ours(mint, program) || !ours(to, program)) {
+        return WRONG_PROGRAM;
+    }
+    let held = load_u64(to + T_AMOUNT);
+    let supply = load_u64(mint + M_SUPPLY);
+    if !fits(held, amount) || !fits(supply, amount) {
+        return OVERFLOW;
+    }
+    store_u64(to + T_AMOUNT, credit(held, amount));
+    store_u64(mint + M_SUPPLY, credit(supply, amount));
+    0
+}
+
+fn burn(count: u64, amount: u64, checked: u64, decimals: u64, program: u64) -> u64 {
+    if count < 3 {
+        return NOT_ENOUGH;
+    }
+    let from = acc(0);
+    let mint = acc(1);
+    let who = acc(2);
+    let mut e = token_ok(from);
+    if e != 0 {
+        return e;
+    }
+    e = mint_ok(mint);
+    if e != 0 {
+        return e;
+    }
+    if frozen(from) {
+        return ACCOUNT_FROZEN;
+    }
+    if native(from) {
+        return NATIVE_NOT_SUPPORTED;
+    }
+    let have = load_u64(from + T_AMOUNT);
+    if !covers(have, amount) {
+        return INSUFFICIENT_FUNDS;
+    }
+    if !key_eq(mint + KEY, from + T_MINT) {
+        return MINT_MISMATCH;
+    }
+    if checked == 1 && load_u8(mint + M_DECIMALS) as u64 != decimals {
+        return DECIMALS_MISMATCH;
+    }
+    if !nobodys(from) {
+        if load_u32(from + T_DELEGATE) == 1 && key_eq(who + KEY, from + T_DELEGATE + 4) {
+            e = agreed(from + T_DELEGATE + 4, who, 3, count, program);
+            if e != 0 {
+                return e;
+            }
+            e = spend_allowance(from, amount, false);
+            if e != 0 {
+                return e;
+            }
+        } else {
+            e = agreed(from + T_OWNER, who, 3, count, program);
+            if e != 0 {
+                return e;
+            }
+        }
+    }
+    if amount == 0 && (!ours(from, program) || !ours(mint, program)) {
+        return WRONG_PROGRAM;
+    }
+    let supply = load_u64(mint + M_SUPPLY);
+    if !covers(supply, amount) {
+        return OVERFLOW;
+    }
+    store_u64(from + T_AMOUNT, debit(have, amount));
+    store_u64(mint + M_SUPPLY, debit(supply, amount));
+    0
+}
+
+fn close(count: u64, program: u64) -> u64 {
+    if count < 3 {
+        return NOT_ENOUGH;
+    }
+    let from = acc(0);
+    let to = acc(1);
+    if from == to {
+        return INVALID_DATA;
+    }
+    let mut e = token_ok(from);
+    if e != 0 {
+        return e;
+    }
+    if !native(from) && load_u64(from + T_AMOUNT) != 0 {
+        return HAS_BALANCE;
+    }
+    if !nobodys(from) {
+        e = agreed(closer_of(from), acc(2), 3, count, program);
+        if e != 0 {
+            return e;
+        }
+    } else if !key_eq(to + KEY, incinerator()) {
+        return INVALID_DATA;
+    }
+    let a = load_u64(from + LAMPORTS);
+    let b = load_u64(to + LAMPORTS);
+    if !fits(b, a) {
+        return OVERFLOW;
+    }
+    store_u64(to + LAMPORTS, credit(b, a));
+    store_u64(from + LAMPORTS, 0);
+    // Gone: no data, and the system program's again.
+    store_u64(from + LEN, 0);
+    store_u64(from + OWNER, 0);
+    store_u64(from + OWNER + 8, 0);
+    store_u64(from + OWNER + 16, 0);
+    store_u64(from + OWNER + 24, 0);
+    0
+}
+
+fn set_frozen(count: u64, freeze: bool, program: u64) -> u64 {
+    if count < 3 {
+        return NOT_ENOUGH;
+    }
+    let a = acc(0);
+    let mint = acc(1);
+    let mut e = token_ok(a);
+    if e != 0 {
+        return e;
+    }
+    if frozen(a) == freeze {
+        return INVALID_STATE;
+    }
+    if native(a) {
+        return NATIVE_NOT_SUPPORTED;
+    }
+    if !key_eq(mint + KEY, a + T_MINT) {
+        return MINT_MISMATCH;
+    }
+    e = mint_ok(mint);
+    if e != 0 {
+        return e;
+    }
+    if load_u32(mint + M_FREEZER) == 0 {
+        return CANNOT_FREEZE;
+    }
+    e = agreed(mint + M_FREEZER + 4, acc(2), 3, count, program);
+    if e != 0 {
+        return e;
+    }
+    store_u8(a + T_STATE, if freeze { FROZEN as u8 } else { READY as u8 });
+    0
+}
+
+/// Wrapped SOL that was sent to the account directly becomes part of its balance.
+fn sync_native(count: u64, program: u64) -> u64 {
+    if count < 1 {
+        return NOT_ENOUGH;
+    }
+    let a = acc(0);
+    if !ours(a, program) {
+        return WRONG_PROGRAM;
+    }
+    let e = token_ok(a);
+    if e != 0 {
+        return e;
+    }
+    if !native(a) {
+        return NON_NATIVE;
+    }
+    let lamports = load_u64(a + LAMPORTS);
+    let reserve = load_u64(a + T_RESERVE);
+    if !covers(lamports, reserve) {
+        return OVERFLOW;
+    }
+    let now = debit(lamports, reserve);
+    // A balance only grows this way. Shrinking would mean lamports went missing.
+    if now < load_u64(a + T_AMOUNT) {
+        return INVALID_STATE;
+    }
+    store_u64(a + T_AMOUNT, now);
+    0
+}
+
+#[entrypoint]
+fn entrypoint(input: u64) -> u64 {
+    let at = walk(input);
+    let count = load_u64(input);
+    let n = load_u64(at);
+    let d = at + 8;
+    let program = d + n;
+    if n == 0 {
+        return INVALID_INSTRUCTION;
+    }
+    let tag = load_u8(d) as u64;
+    // The eight that move an amount: 3 4 7 8 plain, 12 to 15 checked.
+    let checked = if tag >= 12 && tag <= 15 { 1 } else { 0 };
+    if checked == 1 || tag == 3 || tag == 4 || tag == 7 || tag == 8 {
+        if n < 9 + checked {
+            return INVALID_INSTRUCTION;
+        }
+        let amount = load_u64(d + 1);
+        let decimals = if checked == 1 { load_u8(d + 9) as u64 } else { 0 };
+        if tag == 3 || tag == 12 {
+            return transfer(count, amount, checked, decimals, program);
+        }
+        if tag == 4 || tag == 13 {
+            return approve(count, amount, checked, decimals, program);
+        }
+        if tag == 7 || tag == 14 {
+            return mint_to(count, amount, checked, decimals, program);
+        }
+        return burn(count, amount, checked, decimals, program);
+    }
+    match tag {
+        0 => init_mint(count, d, n, true),
+        1 => init_token(count, 0, true, program),
+        2 => init_multisig(count, d, n, true),
+        5 => revoke(count, program),
+        6 => set_authority(count, d, n, program),
+        9 => close(count, program),
+        10 => set_frozen(count, true, program),
+        11 => set_frozen(count, false, program),
+        16 => if n < 33 { INVALID_INSTRUCTION } else { init_token(count, d + 1, true, program) },
+        17 => sync_native(count, program),
+        18 => if n < 33 { INVALID_INSTRUCTION } else { init_token(count, d + 1, false, program) },
+        19 => init_multisig(count, d, n, false),
+        20 => init_mint(count, d, n, false),
+        22 => immutable_owner(count),
+        _ => INVALID_INSTRUCTION,
+    }
+}
+
+fn immutable_owner(count: u64) -> u64 {
+    if count < 1 {
+        return NOT_ENOUGH;
+    }
+    let e = token_blank(acc(0));
+    if e == 0 {
+        log("Please upgrade to SPL Token 2022 for immutable owner support");
+    }
+    e
+}

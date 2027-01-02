@@ -21,7 +21,7 @@ export async function sealed(program, o = {}) {
   } else if (FIXED.includes(p.owner)) { code = p.data; out.fixedLoader = true; }
   else if (p.owner === V4) throw new Error(`${program} is deployed with loader v4, which Charmer does not read yet`);
   else throw new Error(`${program} is not a program: its owner is ${p.owner}, which is not a BPF loader`);
-  const elf = trim(code); out.onChain = { bytes: elf.length, sha256: sha(elf) };
+  const elf = trim(code); if (o.keep) Object.defineProperty(out, 'file', { value: Buffer.from(elf) }); out.onChain = { bytes: elf.length, sha256: sha(elf) };
   try { const e = readElf(elf), ins = decodeAll(e.text); out.onChain.version = e.version; out.onChain.instructions = ins.length; out.onChain.syscalls = [...new Set(ins.filter(i => i.k === 'syscall').map(i => SYSCALLS.get(i.hash) ?? `0x${i.hash.toString(16)}`))].sort(); if (e.version === 3) out.onChain.refused = verify(ins).length; } catch (e) { out.onChain.unreadable = e.message; }
   if (o.elf) { const mine = trim(Buffer.from(o.elf)); out.checked = { bytes: mine.length, sha256: sha(mine) }; out.match = mine.equals(elf); if (!out.match) { let at = 0; while (at < mine.length && at < elf.length && mine[at] === elf[at]) at++; out.firstDifference = at; out.findings.push({ kind: 'differs', say: `the program on chain is not the file that was checked: they part ways at byte ${at}${mine.length !== elf.length ? `, and they are ${mine.length} and ${elf.length} bytes long` : ''}` }); } }
   if (out.authority) out.findings.push({ kind: 'can-replace', who: out.authority, say: `${out.authority} holds the upgrade authority and can replace every byte of this program in one transaction` });

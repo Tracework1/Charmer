@@ -23,7 +23,7 @@ jobs:
         with:
           node-version: 22
       - run: python3 -m venv .svm && .svm/bin/pip install solders==0.29.0
-      - run: node --test test/real.test.js
+      - run: node --test test/real.test.js test/twin.test.js
         env:
           SVM_PYTHON: .svm/bin/python
           NEED_VM: "1"
